@@ -7,3 +7,11 @@ binding = "DB"
 database_name = "mvn"
 database_id = "c0413c0e-196a-4fa9-853f-bee8daa59cf4"
 migrations_dir = "d1/migrations"
+
+[[r2_buckets]]
+binding = "VIDEOS_BUCKET"
+bucket_name = "mvn-videos"
+
+[vars]
+# Public r2.dev or custom domain base (no trailing slash required).
+R2_PUBLIC_BASE_URL = "https://pub-9a8fa9fa98d848868f9ac9575071b6c3.r2.dev"

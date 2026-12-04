@@ -1,0 +1,244 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import test from "node:test";
+import initSqlJs from "sql.js";
+import {
+  MAX_UPLOAD_BYTES,
+  defaultDisplayNameFromKey,
+  publicUrlForKey,
+  sanitizeVideoKey,
+} from "../src/r2-videos.ts";
+import {
+  handleVideoBucketDelete,
+  handleVideoBucketList,
+  handleVideoBucketRegister,
+  handleVideoUpload,
+} from "../src/routes/video-r2.ts";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+function createFakeBucket() {
+  /** @type {Map<string, { size: number, uploaded: Date, body?: Uint8Array, customMetadata?: Record<string, string> }>} */
+  const objects = new Map();
+  return {
+    objects,
+    async put(key, body, opts) {
+      let size = 0;
+      if (body instanceof ReadableStream) {
+        const reader = body.getReader();
+        const chunks = [];
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          chunks.push(value);
+          size += value.byteLength;
+        }
+        objects.set(key, {
+          size,
+          uploaded: new Date(),
+          body: Uint8Array.from(chunks.flatMap((c) => [...c])),
+          customMetadata: opts?.customMetadata,
+        });
+        return;
+      }
+      if (body instanceof Uint8Array) size = body.byteLength;
+      objects.set(key, { size, uploaded: new Date(), customMetadata: opts?.customMetadata });
+    },
+    async head(key) {
+      const obj = objects.get(key);
+      if (!obj) return null;
+      return { size: obj.size, uploaded: obj.uploaded };
+    },
+    async list({ prefix = "", limit = 1000, cursor } = {}) {
+      const keys = [...objects.keys()].filter((k) => k.startsWith(prefix)).sort();
+      let start = 0;
+      if (cursor) start = keys.indexOf(cursor) + 1;
+      const slice = keys.slice(start, start + limit);
+      const truncated = start + limit < keys.length;
+      return {
+        objects: slice.map((key) => ({
+          key,
+          size: objects.get(key).size,
+          uploaded: objects.get(key).uploaded,
+        })),
+        truncated,
+        cursor: truncated ? slice[slice.length - 1] : undefined,
+      };
+    },
+    async delete(key) {
+      objects.delete(key);
+    },
+  };
+}
+
+function sqlRows(db, querySql, params = []) {
+  const stmt = db.prepare(querySql);
+  try {
+    if (params.length) stmt.bind(params);
+    const rows = [];
+    while (stmt.step()) rows.push(stmt.getAsObject());
+    return rows;
+  } finally {
+    stmt.free();
+  }
+}
+
+async function createTestDb() {
+  const SQL = await initSqlJs();
+  const db = new SQL.Database();
+  const initSql = fs.readFileSync(path.join(__dirname, "../d1/migrations/0001_init.sql"), "utf8");
+  db.run(initSql);
+  return {
+    prepare(sql) {
+      let params = [];
+      const stmt = {
+        bind(...p) {
+          params = p;
+          return stmt;
+        },
+        async all() {
+          if (/^SELECT \* FROM videos ORDER BY/i.test(sql.trim())) {
+            return { results: sqlRows(db, "SELECT * FROM videos ORDER BY created_at DESC") };
+          }
+          if (/SELECT id, url FROM videos/i.test(sql)) {
+            return { results: sqlRows(db, "SELECT id, url FROM videos") };
+          }
+          if (/SELECT \* FROM videos WHERE url/i.test(sql)) {
+            return { results: sqlRows(db, "SELECT * FROM videos WHERE url = ?", params) };
+          }
+          if (/SELECT \* FROM videos WHERE id/i.test(sql)) {
+            return { results: sqlRows(db, "SELECT * FROM videos WHERE id = ?", params) };
+          }
+          return { results: [] };
+        },
+        async run() {
+          db.run(sql, params);
+          return { meta: { changes: 1 } };
+        },
+      };
+      return stmt;
+    },
+  };
+}
+
+test("sanitizeVideoKey and publicUrlForKey helpers", () => {
+  const fixed = new Date("2026-01-02T03:04:05Z");
+  const key = sanitizeVideoKey("QA-TEST-My Clip!!.mp4", fixed);
+  assert.match(key, /^videos\/20260102030405-qa-test-my-clip\.mp4$/);
+  assert.equal(sanitizeVideoKey("weird@@@name.mp4", 999), "videos/999-weird-name.mp4");
+  assert.equal(defaultDisplayNameFromKey("videos/12345-qa-test-foo.mp4"), "qa-test-foo");
+  assert.equal(publicUrlForKey("https://cdn.example.com", "videos/a b.mp4"), "https://cdn.example.com/videos/a%20b.mp4");
+  assert.equal(publicUrlForKey("", "videos/x.mp4"), null);
+  assert.equal(publicUrlForKey(null, "videos/x.mp4"), null);
+  assert.equal(MAX_UPLOAD_BYTES, 95 * 1024 * 1024);
+});
+
+test("handleVideoUpload stores object and returns url null without public base", async () => {
+  const bucket = createFakeBucket();
+  const env = { DB: await createTestDb(), VIDEOS_BUCKET: bucket };
+  const body = new Uint8Array([1, 2, 3]);
+  const req = new Request("http://local/api/admin/v1/videos/upload?name=clip.mp4", {
+    method: "POST",
+    headers: {
+      "Content-Type": "video/mp4",
+      "Content-Length": String(body.byteLength),
+    },
+    body,
+  });
+  const res = await handleVideoUpload(req, env);
+  assert.equal(res.status, 201);
+  const json = await res.json();
+  assert.match(json.key, /^videos\/\d+-clip\.mp4$/);
+  assert.equal(json.size, 3);
+  assert.equal(json.url, null);
+  assert.equal(bucket.objects.size, 1);
+});
+
+test("handleVideoUpload rejects missing bucket and bad content type", async () => {
+  const env = { DB: await createTestDb() };
+  const req = new Request("http://local/upload?name=x.mp4", {
+    method: "POST",
+    headers: { "Content-Type": "text/plain", "Content-Length": "1" },
+    body: "x",
+  });
+  assert.equal((await handleVideoUpload(req, env)).status, 503);
+  env.VIDEOS_BUCKET = createFakeBucket();
+  assert.equal((await handleVideoUpload(req, env)).status, 415);
+});
+
+test("handleVideoBucketRegister inserts r2 video and dedupes by url", async () => {
+  const bucket = createFakeBucket();
+  const key = "videos/20260101000000-qa-test-reg.mp4";
+  await bucket.put(key, new Uint8Array(10));
+  const env = {
+    DB: await createTestDb(),
+    VIDEOS_BUCKET: bucket,
+    R2_PUBLIC_BASE_URL: "https://pub.r2.dev/bucket",
+  };
+
+  const regReq = new Request("http://local/register", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ key }),
+  });
+  const first = await handleVideoBucketRegister(regReq, env);
+  assert.equal(first.status, 201);
+  const v1 = await first.json();
+  assert.equal(v1.sourceType, "r2");
+  assert.equal(v1.url, `${env.R2_PUBLIC_BASE_URL}/${key}`);
+
+  const second = await handleVideoBucketRegister(
+    new Request("http://local/register", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ key }),
+    }),
+    env,
+  );
+  assert.equal(second.status, 200);
+  const v2 = await second.json();
+  assert.equal(v2.id, v1.id);
+});
+
+test("handleVideoBucketList maps registeredVideoId", async () => {
+  const bucket = createFakeBucket();
+  const key = "videos/20260101000000-list.mp4";
+  await bucket.put(key, new Uint8Array(4));
+  const env = {
+    DB: await createTestDb(),
+    VIDEOS_BUCKET: bucket,
+    R2_PUBLIC_BASE_URL: "https://pub.example",
+  };
+  const regReq = new Request("http://local/register", {
+    method: "POST",
+    body: JSON.stringify({ key }),
+    headers: { "content-type": "application/json" },
+  });
+  const registered = await (await handleVideoBucketRegister(regReq, env)).json();
+
+  const listRes = await handleVideoBucketList(new Request("http://local/bucket"), env);
+  const list = await listRes.json();
+  assert.equal(list.items.length, 1);
+  assert.equal(list.items[0].registeredVideoId, registered.id);
+  assert.equal(list.publicBaseConfigured, true);
+});
+
+test("handleVideoBucketDelete refuses keys outside videos/", async () => {
+  const bucket = createFakeBucket();
+  const env = { VIDEOS_BUCKET: bucket, DB: await createTestDb() };
+  const bad = await handleVideoBucketDelete(new Request("http://local?key=other/x.mp4"), env);
+  assert.equal(bad.status, 400);
+  await bucket.put("videos/qa-test-del.mp4", new Uint8Array(1));
+  const ok = await handleVideoBucketDelete(new Request("http://local?key=videos/qa-test-del.mp4"), env);
+  assert.equal(ok.status, 200);
+  assert.equal(bucket.objects.size, 0);
+});
+
+test("bucket routes registered before videos detail", async () => {
+  const { matchRoute } = await import("../src/router-match.ts");
+  assert.equal(matchRoute("GET", "/api/admin/v1/videos/bucket")?.name, "videos-bucket-list");
+  assert.equal(matchRoute("POST", "/api/admin/v1/videos/bucket/register")?.name, "videos-bucket-register");
+  assert.equal(matchRoute("DELETE", "/api/admin/v1/videos/bucket")?.name, "videos-bucket-delete");
+});

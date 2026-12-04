@@ -23,6 +23,7 @@ import {
   resolveExternalVideoThumbnail,
   youtubeNocookieEmbedUrl,
 } from "@mvn/shared";
+import { R2VideosSection } from "./r2-videos-section";
 
 type VideoItem = {
   id: string;
@@ -33,7 +34,7 @@ type VideoItem = {
   width: number;
   height: number;
   status: "uploading" | "processing" | "ready" | "failed";
-  sourceType: "url" | "upload";
+  sourceType: "url" | "upload" | "r2";
   error: string | null;
   sizeBytes: number | null;
   createdAt: string;
@@ -261,6 +262,8 @@ export default function VideosPage() {
           새로고침
         </button>
       </div>
+
+      {cloud ? <R2VideosSection onVideosChanged={() => reload().then(() => undefined)} /> : null}
 
       {showUrlForm && (
         <div

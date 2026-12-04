@@ -3,7 +3,7 @@ import type { SkinKind } from "./program";
 /** Cloudflare D1 row types (SQLite); JSON columns are stored as TEXT. */
 
 export type CloudVideoStatus = "uploading" | "processing" | "ready" | "failed";
-export type CloudVideoSourceType = "url" | "upload";
+export type CloudVideoSourceType = "url" | "upload" | "r2";
 
 export type CloudProgramRow = {
   id: string;

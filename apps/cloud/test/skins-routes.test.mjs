@@ -26,6 +26,8 @@ test("skin and screen route matching", () => {
 test("video and program route matching", () => {
   assert.equal(matchRoute("GET", "/api/admin/v1/videos")?.name, "videos-list");
   assert.equal(matchRoute("POST", "/api/admin/v1/videos/upload")?.name, "videos-upload");
+  assert.equal(matchRoute("GET", "/api/admin/v1/videos/bucket")?.name, "videos-bucket-list");
+  assert.equal(matchRoute("POST", "/api/admin/v1/videos/bucket/register")?.name, "videos-bucket-register");
   assert.equal(matchRoute("GET", "/api/admin/v1/videos/vid-1")?.name, "videos-detail");
   assert.equal(matchRoute("POST", "/api/admin/v1/programs/p1/publish")?.name, "programs-publish");
   assert.equal(matchRoute("GET", "/api/admin/v1/programs/p1/versions")?.name, "programs-versions");

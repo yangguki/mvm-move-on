@@ -29,6 +29,13 @@ export const STATIC_ROUTES: Omit<RouteDef, "paramNames">[] = [
   { method: "POST", pattern: /^\/api\/admin\/v1\/skins$/, auth: "admin", name: "skins-create" },
   { method: "GET", pattern: /^\/api\/admin\/v1\/videos$/, auth: "admin", name: "videos-list" },
   { method: "POST", pattern: /^\/api\/admin\/v1\/videos$/, auth: "admin", name: "videos-create" },
+  { method: "GET", pattern: /^\/api\/admin\/v1\/videos\/bucket$/, auth: "admin", name: "videos-bucket-list" },
+  {
+    method: "DELETE",
+    pattern: /^\/api\/admin\/v1\/videos\/bucket$/,
+    auth: "admin",
+    name: "videos-bucket-delete",
+  },
   { method: "GET", pattern: /^\/api\/admin\/v1\/programs$/, auth: "admin", name: "programs-list" },
   { method: "POST", pattern: /^\/api\/admin\/v1\/programs$/, auth: "admin", name: "programs-create" },
   { method: "POST", pattern: /^\/api\/player\/v1\/code$/, auth: "none", name: "player-code" },
@@ -83,6 +90,13 @@ const DYNAMIC_ROUTES: RouteDef[] = [
     pattern: /^\/api\/admin\/v1\/videos\/upload$/,
     auth: "admin",
     name: "videos-upload",
+    paramNames: [],
+  },
+  {
+    method: "POST",
+    pattern: /^\/api\/admin\/v1\/videos\/bucket\/register$/,
+    auth: "admin",
+    name: "videos-bucket-register",
     paramNames: [],
   },
   {

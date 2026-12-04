@@ -3,37 +3,10 @@ import { first, parseJsonColumn, query, run } from "../db";
 import type { CloudEnv } from "../env";
 import { json, nestConflict, nestError } from "../http";
 
-type VideoDbRow = {
-  id: string;
-  name: string;
-  url: string;
-  duration_sec: number;
-  thumbnail_url: string;
-  width: number;
-  height: number;
-  status: string;
-  source_type: string;
-  error: string | null;
-  size_bytes: number | null;
-  created_at: string;
-};
+import { type VideoDbRow, presentVideo } from "./video-db";
 
-function presentVideo(row: VideoDbRow) {
-  return {
-    id: row.id,
-    name: row.name,
-    url: row.url,
-    durationSec: row.duration_sec,
-    thumbnailUrl: row.thumbnail_url,
-    width: row.width,
-    height: row.height,
-    status: row.status,
-    sourceType: row.source_type,
-    error: row.error,
-    sizeBytes: row.size_bytes,
-    createdAt: row.created_at,
-  };
-}
+export type { VideoDbRow } from "./video-db";
+export { presentVideo } from "./video-db";
 
 export async function handleVideosList(_request: Request, env: CloudEnv): Promise<Response> {
   const rows = await query<VideoDbRow>(env.DB, `SELECT * FROM videos ORDER BY created_at DESC`);
@@ -79,9 +52,7 @@ export async function handleVideoCreate(request: Request, env: CloudEnv): Promis
   return json(presentVideo(row!), 201);
 }
 
-export async function handleVideoUpload(): Promise<Response> {
-  return nestError("클라우드 모드에서는 영상 업로드를 지원하지 않아요", 501);
-}
+export { handleVideoUpload } from "./video-r2";
 
 export async function handleVideoUpdate(request: Request, env: CloudEnv, id: string): Promise<Response> {
   const current = await first<VideoDbRow>(env.DB, `SELECT * FROM videos WHERE id = ? LIMIT 1`, id);

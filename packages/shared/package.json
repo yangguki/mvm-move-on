@@ -10,6 +10,12 @@
       "import": "./src/index.ts",
       "require": "./dist/index.js",
       "default": "./dist/index.js"
+    },
+    "./validate": {
+      "types": "./dist/validate.d.ts",
+      "import": "./dist/validate.js",
+      "require": "./dist/validate.js",
+      "default": "./dist/validate.js"
     }
   },
   "scripts": {

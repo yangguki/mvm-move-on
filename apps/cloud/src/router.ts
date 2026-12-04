@@ -51,6 +51,11 @@ import {
   handleVideoUpdate,
   handleVideoUpload,
 } from "./routes/videos";
+import {
+  handleVideoBucketDelete,
+  handleVideoBucketList,
+  handleVideoBucketRegister,
+} from "./routes/video-r2";
 
 export type RouteHandler = (
   request: Request,
@@ -82,7 +87,10 @@ const HANDLERS: Record<string, RouteHandler> = {
   "screens-reorder": (req, env, _path, params) => handleScreensReorder(req, env, params.skinId!),
   "videos-list": (_req, env) => handleVideosList(_req, env),
   "videos-create": (req, env) => handleVideoCreate(req, env),
-  "videos-upload": () => handleVideoUpload(),
+  "videos-upload": (req, env) => handleVideoUpload(req, env),
+  "videos-bucket-list": (req, env) => handleVideoBucketList(req, env),
+  "videos-bucket-register": (req, env) => handleVideoBucketRegister(req, env),
+  "videos-bucket-delete": (req, env) => handleVideoBucketDelete(req, env),
   "videos-detail": (_req, env, _path, params) => handleVideoGet(_req, env, params.id!),
   "videos-update": (req, env, _path, params) => handleVideoUpdate(req, env, params.id!),
   "videos-delete": (_req, env, _path, params) => handleVideoDelete(_req, env, params.id!),

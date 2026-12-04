@@ -1,0 +1,241 @@
+import { validateVideoInput } from "@mvn/shared/validate";
+import { first, query, run } from "../db";
+import type { CloudEnv } from "../env";
+import { json, nestError } from "../http";
+import {
+  defaultDisplayNameFromKey,
+  isVideoObjectKey,
+  MAX_UPLOAD_BYTES,
+  parseContentLength,
+  publicUrlForKey,
+  resolveUploadFileName,
+  sanitizeVideoKey,
+} from "../r2-videos";
+import { type VideoDbRow, presentVideo } from "./video-db";
+
+const LIST_LIMIT = 100;
+
+export async function insertRegisteredR2Video(
+  env: CloudEnv,
+  key: string,
+  sizeBytes: number,
+  overrides: {
+    name?: string;
+    durationSec?: number;
+    width?: number;
+    height?: number;
+    thumbnailUrl?: string;
+  } = {},
+): Promise<VideoDbRow> {
+  const publicBase = (env.R2_PUBLIC_BASE_URL ?? "").trim();
+  if (!publicBase) {
+    throw new Error("R2_PUBLIC_BASE_URL이 설정되지 않아 재생 URL을 만들 수 없어요");
+  }
+  const url = publicUrlForKey(publicBase, key);
+  if (!url) {
+    throw new Error("R2_PUBLIC_BASE_URL이 설정되지 않아 재생 URL을 만들 수 없어요");
+  }
+
+  const existing = await first<VideoDbRow>(env.DB, `SELECT * FROM videos WHERE url = ? LIMIT 1`, url);
+  if (existing) return existing;
+
+  const name = overrides.name?.trim() || defaultDisplayNameFromKey(key);
+  const durationSec = overrides.durationSec ?? 1;
+  const width = overrides.width ?? 1920;
+  const height = overrides.height ?? 1080;
+  let input;
+  try {
+    input = validateVideoInput({
+      name,
+      url,
+      durationSec,
+      width,
+      height,
+      thumbnailUrl: overrides.thumbnailUrl,
+    });
+  } catch (error) {
+    throw new Error(error instanceof Error ? error.message : "영상 정보가 올바르지 않아요");
+  }
+
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+  await run(
+    env.DB,
+    `INSERT INTO videos (id, name, url, duration_sec, thumbnail_url, width, height, status, source_type, error, size_bytes, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'ready', 'r2', NULL, ?, ?, ?)`,
+    id,
+    input.name,
+    input.url,
+    input.durationSec,
+    input.thumbnailUrl,
+    input.width,
+    input.height,
+    sizeBytes,
+    now,
+    now,
+  );
+  const row = await first<VideoDbRow>(env.DB, `SELECT * FROM videos WHERE id = ?`, id);
+  if (!row) throw new Error("영상 등록에 실패했어요");
+  return row;
+}
+
+export async function handleVideoUpload(request: Request, env: CloudEnv): Promise<Response> {
+  if (!env.VIDEOS_BUCKET) {
+    return nestError("R2 버킷 바인딩(VIDEOS_BUCKET)이 설정되지 않았어요", 503);
+  }
+
+  const contentType = request.headers.get("Content-Type")?.split(";")[0]?.trim().toLowerCase();
+  if (contentType !== "video/mp4") {
+    return nestError("Content-Type은 video/mp4 여야 해요", 415);
+  }
+
+  const contentLength = parseContentLength(request);
+  if (contentLength == null) {
+    return nestError("Content-Length 헤더가 필요해요", 411);
+  }
+  if (contentLength > MAX_UPLOAD_BYTES) {
+    return nestError(`업로드 크기는 ${MAX_UPLOAD_BYTES}바이트 이하여야 해요`, 413);
+  }
+  if (!request.body) {
+    return nestError("요청 본문이 필요해요", 400);
+  }
+
+  const url = new URL(request.url);
+  const fileName = resolveUploadFileName(request, url);
+  if (!fileName || !fileName.toLowerCase().endsWith(".mp4")) {
+    return nestError("파일 이름은 .mp4로 끝나야 해요", 415);
+  }
+
+  const key = sanitizeVideoKey(fileName);
+  const uploadedIso = new Date().toISOString();
+
+  await env.VIDEOS_BUCKET.put(key, request.body, {
+    httpMetadata: { contentType: "video/mp4" },
+    customMetadata: { originalName: fileName },
+  });
+
+  const publicUrl = publicUrlForKey(env.R2_PUBLIC_BASE_URL, key);
+  const payload: Record<string, unknown> = {
+    key,
+    size: contentLength,
+    uploaded: uploadedIso,
+    url: publicUrl,
+  };
+
+  if (url.searchParams.get("register") === "1") {
+    try {
+      const row = await insertRegisteredR2Video(env, key, contentLength);
+      payload.video = presentVideo(row);
+    } catch (error) {
+      return nestError(error instanceof Error ? error.message : "영상 등록에 실패했어요", 400);
+    }
+  }
+
+  return json(payload, 201);
+}
+
+export async function handleVideoBucketList(request: Request, env: CloudEnv): Promise<Response> {
+  if (!env.VIDEOS_BUCKET) {
+    return nestError("R2 버킷 바인딩(VIDEOS_BUCKET)이 설정되지 않았어요", 503);
+  }
+
+  const url = new URL(request.url);
+  const prefix = url.searchParams.get("prefix") ?? "videos/";
+  const cursor = url.searchParams.get("cursor") ?? undefined;
+
+  const listed = await env.VIDEOS_BUCKET.list({ prefix, limit: LIST_LIMIT, cursor });
+
+  const videoRows = await query<VideoDbRow>(env.DB, `SELECT id, url FROM videos`);
+  const urlToId = new Map(videoRows.map((row) => [row.url, row.id]));
+  const publicBase = (env.R2_PUBLIC_BASE_URL ?? "").trim();
+  const publicBaseConfigured = Boolean(publicBase);
+
+  const items = listed.objects.map((obj) => {
+    const itemUrl = publicUrlForKey(publicBase, obj.key);
+    return {
+      key: obj.key,
+      size: obj.size,
+      uploaded: obj.uploaded.toISOString(),
+      url: itemUrl,
+      registeredVideoId: itemUrl ? (urlToId.get(itemUrl) ?? null) : null,
+    };
+  });
+
+  return json({
+    items,
+    cursor: listed.truncated ? listed.cursor : null,
+    truncated: listed.truncated,
+    publicBaseConfigured,
+  });
+}
+
+export async function handleVideoBucketRegister(request: Request, env: CloudEnv): Promise<Response> {
+  if (!env.VIDEOS_BUCKET) {
+    return nestError("R2 버킷 바인딩(VIDEOS_BUCKET)이 설정되지 않았어요", 503);
+  }
+
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return nestError("JSON 본문이 필요해요", 400);
+  }
+  if (!body || typeof body !== "object" || !("key" in body)) {
+    return nestError("key가 필요해요", 400);
+  }
+  const key = String((body as { key: unknown }).key ?? "").trim();
+  if (!isVideoObjectKey(key)) {
+    return nestError("videos/ 아래 키만 등록할 수 있어요", 400);
+  }
+
+  const head = await env.VIDEOS_BUCKET.head(key);
+  if (!head) {
+    return nestError("버킷에 해당 객체가 없어요", 404);
+  }
+
+  const b = body as {
+    name?: string;
+    durationSec?: number;
+    width?: number;
+    height?: number;
+    thumbnailUrl?: string;
+  };
+
+  const publicBase = (env.R2_PUBLIC_BASE_URL ?? "").trim();
+  if (!publicBase) {
+    return nestError("R2_PUBLIC_BASE_URL이 설정되지 않아 재생 URL을 만들 수 없어요", 400);
+  }
+  const url = publicUrlForKey(publicBase, key);
+  const existing = url ? await first<VideoDbRow>(env.DB, `SELECT * FROM videos WHERE url = ? LIMIT 1`, url) : null;
+  if (existing) {
+    return json(presentVideo(existing), 200);
+  }
+
+  try {
+    const row = await insertRegisteredR2Video(env, key, head.size, {
+      name: b.name,
+      durationSec: b.durationSec,
+      width: b.width,
+      height: b.height,
+      thumbnailUrl: b.thumbnailUrl,
+    });
+    return json(presentVideo(row), 201);
+  } catch (error) {
+    return nestError(error instanceof Error ? error.message : "영상 등록에 실패했어요", 400);
+  }
+}
+
+export async function handleVideoBucketDelete(request: Request, env: CloudEnv): Promise<Response> {
+  if (!env.VIDEOS_BUCKET) {
+    return nestError("R2 버킷 바인딩(VIDEOS_BUCKET)이 설정되지 않았어요", 503);
+  }
+
+  const url = new URL(request.url);
+  const key = url.searchParams.get("key")?.trim() ?? "";
+  if (!key || !isVideoObjectKey(key)) {
+    return nestError("videos/ 아래 키만 삭제할 수 있어요", 400);
+  }
+
+  await env.VIDEOS_BUCKET.delete(key);
+  return json({ ok: true, key });
+}
