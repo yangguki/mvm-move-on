@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, Upload } from "lucide-react";
 import { ApiError } from "@/lib/api";
+import { formatVideoDuration, readMp4DurationSec } from "@/lib/mp4-duration";
 import {
   fetchR2BucketList,
   registerR2BucketVideo,
@@ -45,6 +46,9 @@ export function R2VideosSection({ onVideosChanged }: Props) {
   const [publicBaseConfigured, setPublicBaseConfigured] = useState(true);
   const [bucketLoading, setBucketLoading] = useState(true);
   const [rowBusyKey, setRowBusyKey] = useState<string | null>(null);
+  const [durationNote, setDurationNote] = useState("");
+  const [bucketDurations, setBucketDurations] = useState<Record<string, string>>({});
+  const bucketDurationProbed = useRef(new Set<string>());
 
   const loadBucket = useCallback(async (append = false) => {
     if (!append) setBucketLoading(true);
@@ -67,6 +71,29 @@ export function R2VideosSection({ onVideosChanged }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- initial load only
   }, []);
 
+  useEffect(() => {
+    for (const item of bucketItems) {
+      if (!item.url || bucketDurationProbed.current.has(item.key)) continue;
+      bucketDurationProbed.current.add(item.key);
+      void readMp4DurationSec(item.url).then((sec) => {
+        setBucketDurations((prev) => ({
+          ...prev,
+          [item.key]: formatVideoDuration(sec),
+        }));
+      });
+    }
+  }, [bucketItems]);
+
+  async function measureDuration(source: File | string): Promise<number | undefined> {
+    const sec = await readMp4DurationSec(source);
+    if (sec == null) {
+      setDurationNote("길이를 읽지 못했어요. 서버 기본값(1초)으로 등록될 수 있어요.");
+      return undefined;
+    }
+    setDurationNote("");
+    return sec;
+  }
+
   async function handleUpload(file: File) {
     const validation = validateR2Mp4File(file);
     if (validation) {
@@ -76,9 +103,12 @@ export function R2VideosSection({ onVideosChanged }: Props) {
     setUploadBusy(true);
     setUploadPct(0);
     setR2Error("");
+    setDurationNote("");
     try {
+      const durationSec = await measureDuration(file);
       await uploadR2VideoMp4(file, {
         register: registerOnUpload,
+        durationSec,
         onProgress: setUploadPct,
       });
       setUploadPct(100);
@@ -92,11 +122,11 @@ export function R2VideosSection({ onVideosChanged }: Props) {
     }
   }
 
-  async function handleRegister(item: R2BucketItem) {
+  async function handleRegister(item: R2BucketItem, durationSec?: number) {
     setRowBusyKey(item.key);
     setR2Error("");
     try {
-      await registerR2BucketVideo(item.key);
+      await registerR2BucketVideo(item.key, durationSec != null ? { durationSec } : {});
       await onVideosChanged();
       await loadBucket(false);
     } catch (caught) {
@@ -106,12 +136,12 @@ export function R2VideosSection({ onVideosChanged }: Props) {
     }
   }
 
-  async function handleAssignToStep(item: R2BucketItem) {
+  async function handleAssignToStep(item: R2BucketItem, durationSec?: number) {
     setRowBusyKey(item.key);
     setR2Error("");
     try {
       if (!item.registeredVideoId) {
-        await registerR2BucketVideo(item.key);
+        await registerR2BucketVideo(item.key, durationSec != null ? { durationSec } : {});
         await onVideosChanged();
         await loadBucket(false);
       }
@@ -189,6 +219,9 @@ export function R2VideosSection({ onVideosChanged }: Props) {
             }}
           />
         </div>
+        {durationNote ? (
+          <p style={{ margin: "8px 0 0", fontSize: 12, color: "var(--muted, #6b7280)" }}>{durationNote}</p>
+        ) : null}
         {uploadPct != null && (
           <div style={{ marginTop: 10 }}>
             <div
@@ -236,6 +269,7 @@ export function R2VideosSection({ onVideosChanged }: Props) {
                 <tr>
                   <th>키</th>
                   <th>크기</th>
+                  <th>길이</th>
                   <th>업로드 시각</th>
                   <th>상태</th>
                   <th style={{ width: 280 }}>동작</th>
@@ -253,6 +287,7 @@ export function R2VideosSection({ onVideosChanged }: Props) {
                         </div>
                       </td>
                       <td>{formatMb(item.size)}</td>
+                      <td>{item.url ? (bucketDurations[item.key] ?? "-") : "-"}</td>
                       <td>{formatLocalTime(item.uploaded)}</td>
                       <td>{registered ? "등록됨" : "미등록"}</td>
                       <td>
@@ -262,7 +297,12 @@ export function R2VideosSection({ onVideosChanged }: Props) {
                             className="btn btn-secondary btn-sm"
                             disabled={busy || registered || !publicBaseConfigured}
                             title={!publicBaseConfigured ? "R2_PUBLIC_BASE_URL 설정 필요" : undefined}
-                            onClick={() => void handleRegister(item)}
+                            onClick={() => {
+                              void (async () => {
+                                const durationSec = item.url ? await measureDuration(item.url) : undefined;
+                                await handleRegister(item, durationSec);
+                              })();
+                            }}
                           >
                             영상으로 등록
                           </button>
@@ -275,7 +315,12 @@ export function R2VideosSection({ onVideosChanged }: Props) {
                             type="button"
                             className="btn btn-secondary btn-sm"
                             disabled={busy || (!registered && !publicBaseConfigured)}
-                            onClick={() => void handleAssignToStep(item)}
+                            onClick={() => {
+                              void (async () => {
+                                const durationSec = item.url ? await measureDuration(item.url) : undefined;
+                                await handleAssignToStep(item, durationSec);
+                              })();
+                            }}
                           >
                             {busy ? "처리 중…" : "프로그램 단계에 지정"}
                           </button>

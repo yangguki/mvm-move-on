@@ -7,6 +7,7 @@ import {
   isVideoObjectKey,
   MAX_UPLOAD_BYTES,
   parseContentLength,
+  parseOptionalUploadDurationSec,
   publicUrlForKey,
   resolveUploadFileName,
   sanitizeVideoKey,
@@ -124,7 +125,10 @@ export async function handleVideoUpload(request: Request, env: CloudEnv): Promis
 
   if (url.searchParams.get("register") === "1") {
     try {
-      const row = await insertRegisteredR2Video(env, key, contentLength);
+      const durationSec = parseOptionalUploadDurationSec(url.searchParams.get("durationSec"));
+      const overrides: { durationSec?: number } = {};
+      if (durationSec != null) overrides.durationSec = durationSec;
+      const row = await insertRegisteredR2Video(env, key, contentLength, overrides);
       payload.video = presentVideo(row);
     } catch (error) {
       return nestError(error instanceof Error ? error.message : "영상 등록에 실패했어요", 400);

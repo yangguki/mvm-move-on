@@ -102,3 +102,13 @@ export function parseContentLength(request: Request): number | null {
   if (!Number.isFinite(n) || n < 0) return null;
   return n;
 }
+
+const UPLOAD_DURATION_SEC_MAX = 3600;
+
+/** Query `durationSec` on upload/register: 1..3600 integer, else omitted (server default 1). */
+export function parseOptionalUploadDurationSec(raw: string | null): number | undefined {
+  if (raw == null || raw === "") return undefined;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1 || n > UPLOAD_DURATION_SEC_MAX) return undefined;
+  return n;
+}

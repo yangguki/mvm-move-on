@@ -9,6 +9,7 @@ import {
   resolveStepDurationOnScreenChange,
   resolveVideoStepDurationSec,
   resolveVideoStepTimingOnScreenChange,
+  timingPatchWhenVideoPicked,
   STEP_DURATION_SEC_MAX,
   STEP_DURATION_SEC_MIN,
   STEP_REPEAT_COUNT_MAX,
@@ -93,6 +94,19 @@ describe("resolveVideoStepTimingOnScreenChange", () => {
       }),
       5,
     );
+  });
+});
+
+describe("timingPatchWhenVideoPicked", () => {
+  it("skips timing when user edited duration", () => {
+    assert.deepEqual(timingPatchWhenVideoPicked(true, { durationSec: 30, repeatCount: 2 }), {});
+  });
+  it("applies default timing when not user-edited", () => {
+    assert.deepEqual(timingPatchWhenVideoPicked(false, { durationSec: 30, repeatCount: 2 }), {
+      seconds: 30,
+      repeatCount: 2,
+      durationUserEdited: false,
+    });
   });
 });
 

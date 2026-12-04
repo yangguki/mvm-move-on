@@ -165,3 +165,12 @@ export function resolveVideoStepTiming(input: {
   }
   return { repeatCount: STEP_REPEAT_COUNT_MIN, durationSec: clampStepDurationSec(input.durationSec) };
 }
+
+/** When user picked another video: keep manual step time if they edited it. */
+export function timingPatchWhenVideoPicked(
+  durationUserEdited: boolean | undefined,
+  timing: VideoStepTiming,
+): { seconds?: number; repeatCount?: number; durationUserEdited?: false } {
+  if (durationUserEdited) return {};
+  return { seconds: timing.durationSec, repeatCount: timing.repeatCount, durationUserEdited: false };
+}

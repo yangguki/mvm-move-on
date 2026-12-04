@@ -16,8 +16,10 @@ import {
 } from "lucide-react";
 import { api, ApiError, apiUrl } from "@/lib/api";
 import { isCloudDataMode } from "@/lib/data-mode";
+import { readMp4DurationSec } from "@/lib/mp4-duration";
 import { fetchYouTubeDurationSec } from "@/lib/youtube-duration";
 import {
+  formatVideoDuration,
   isYouTubeUrl,
   parseYouTubeVideoId,
   resolveExternalVideoThumbnail,
@@ -39,11 +41,6 @@ type VideoItem = {
   sizeBytes: number | null;
   createdAt: string;
 };
-
-function clock(sec: number) {
-  const s = Math.max(0, Math.round(sec));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-}
 
 function fileSize(bytes: number | null) {
   if (!bytes) return "";
@@ -71,6 +68,7 @@ export default function VideosPage() {
   const urlDurationGen = useRef(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const durationBackfillDone = useRef(new Set<string>());
 
   const reload = useCallback(async () => {
     const res = await api<{ items: VideoItem[] }>("/admin/v1/videos");
@@ -83,6 +81,38 @@ export default function VideosPage() {
       setError(caught instanceof ApiError ? caught.message : "영상을 불러오지 못했어요");
     });
   }, [reload]);
+
+  useEffect(() => {
+    if (!cloud) return;
+    for (const video of items) {
+      if (durationBackfillDone.current.has(video.id)) continue;
+      if (isYouTubeUrl(video.url)) {
+        durationBackfillDone.current.add(video.id);
+        continue;
+      }
+      durationBackfillDone.current.add(video.id);
+      void (async () => {
+        const probed = await readMp4DurationSec(video.url);
+        if (probed == null || probed === video.durationSec) return;
+        try {
+          await api(`/admin/v1/videos/${video.id}`, {
+            method: "PATCH",
+            body: JSON.stringify({
+              name: video.name,
+              url: video.url,
+              durationSec: probed,
+              thumbnailUrl: video.thumbnailUrl,
+              width: video.width,
+              height: video.height,
+            }),
+          });
+          await reload();
+        } catch {
+          /* keep stored value */
+        }
+      })();
+    }
+  }, [cloud, items, reload]);
 
   useEffect(() => {
     const hasProcessing = items.some((v) => v.status === "uploading" || v.status === "processing");
@@ -410,7 +440,7 @@ export default function VideosPage() {
                 <div style={{ fontSize: 12, color: "var(--muted, #6b7280)", marginTop: 4 }}>
                   {video.status === "ready" && (
                     <>
-                      {clock(video.durationSec)} · {video.width}×{video.height}
+                      {formatVideoDuration(video.durationSec)} · {video.width}×{video.height}
                       {video.sizeBytes && ` · ${fileSize(video.sizeBytes)}`}
                     </>
                   )}
@@ -493,7 +523,7 @@ export default function VideosPage() {
               <X className="i i-sm" />
             </button>
             <p style={{ color: "#fff", textAlign: "center", marginTop: 8 }}>
-              {preview.name} · {clock(preview.durationSec)} · {preview.width}×{preview.height}
+              {preview.name} · {formatVideoDuration(preview.durationSec)} · {preview.width}×{preview.height}
             </p>
           </div>
         </div>

@@ -39,6 +39,7 @@ import {
   resolveDefaultVideoStepRepeatCount,
   resolveVideoStepDurationSec,
   resolveVideoStepTimingOnScreenChange,
+  timingPatchWhenVideoPicked,
   type HtmlSkinTokenMap,
   type Program as SharedProgram,
   type ProgramItem,
@@ -1907,10 +1908,10 @@ export function BuilderScreen({
                               label: isHtmlSkin ? current.label : current.label || video?.name || "새 운동",
                             };
                             if (video) {
-                              const timing = defaultVideoStepTiming(currentScreen, video);
-                              patch.seconds = timing.durationSec;
-                              patch.repeatCount = timing.repeatCount;
-                              patch.durationUserEdited = false;
+                              Object.assign(
+                                patch,
+                                timingPatchWhenVideoPicked(current.durationUserEdited, defaultVideoStepTiming(currentScreen, video)),
+                              );
                             }
                             update(selected, patch);
                           }}

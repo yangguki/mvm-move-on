@@ -8,6 +8,7 @@ import {
   MAX_UPLOAD_BYTES,
   defaultDisplayNameFromKey,
   publicUrlForKey,
+  parseOptionalUploadDurationSec,
   sanitizeVideoKey,
 } from "../src/r2-videos.ts";
 import {
@@ -133,6 +134,69 @@ test("sanitizeVideoKey and publicUrlForKey helpers", () => {
   assert.equal(publicUrlForKey("", "videos/x.mp4"), null);
   assert.equal(publicUrlForKey(null, "videos/x.mp4"), null);
   assert.equal(MAX_UPLOAD_BYTES, 95 * 1024 * 1024);
+});
+
+test("parseOptionalUploadDurationSec", () => {
+  assert.equal(parseOptionalUploadDurationSec("8"), 8);
+  assert.equal(parseOptionalUploadDurationSec("0"), undefined);
+  assert.equal(parseOptionalUploadDurationSec("3601"), undefined);
+  assert.equal(parseOptionalUploadDurationSec("bad"), undefined);
+});
+
+test("handleVideoUpload register stores durationSec from query", async () => {
+  const bucket = createFakeBucket();
+  const env = {
+    DB: await createTestDb(),
+    VIDEOS_BUCKET: bucket,
+    R2_PUBLIC_BASE_URL: "https://pub.r2.dev/bucket",
+  };
+  const body = new Uint8Array([1, 2, 3]);
+  const req = new Request("http://local/api/admin/v1/videos/upload?register=1&durationSec=8", {
+    method: "POST",
+    headers: {
+      "Content-Type": "video/mp4",
+      "Content-Length": String(body.byteLength),
+      "X-File-Name": encodeURIComponent("clip.mp4"),
+    },
+    body,
+  });
+  const res = await handleVideoUpload(req, env);
+  assert.equal(res.status, 201);
+  const json = await res.json();
+  assert.equal(json.video.durationSec, 8);
+
+  const reqInvalid = new Request("http://local/api/admin/v1/videos/upload?register=1&durationSec=99999", {
+    method: "POST",
+    headers: {
+      "Content-Type": "video/mp4",
+      "Content-Length": String(body.byteLength),
+      "X-File-Name": encodeURIComponent("clip2.mp4"),
+    },
+    body,
+  });
+  const resInvalid = await handleVideoUpload(reqInvalid, env);
+  const jsonInvalid = await resInvalid.json();
+  assert.equal(jsonInvalid.video.durationSec, 1);
+});
+
+test("handleVideoBucketRegister body durationSec", async () => {
+  const bucket = createFakeBucket();
+  const key = "videos/20260101000000-qa-test-body-dur.mp4";
+  await bucket.put(key, new Uint8Array(10));
+  const env = {
+    DB: await createTestDb(),
+    VIDEOS_BUCKET: bucket,
+    R2_PUBLIC_BASE_URL: "https://pub.r2.dev/bucket",
+  };
+  const regReq = new Request("http://local/register", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ key, durationSec: 12 }),
+  });
+  const res = await handleVideoBucketRegister(regReq, env);
+  assert.equal(res.status, 201);
+  const video = await res.json();
+  assert.equal(video.durationSec, 12);
 });
 
 test("handleVideoUpload stores object and returns url null without public base", async () => {
