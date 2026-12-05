@@ -50,6 +50,18 @@ import {
 } from "@mvn/shared";
 import { ApiError, api } from "@/lib/api";
 import { isCloudDataMode } from "@/lib/data-mode";
+import { readMp4DurationSec } from "@/lib/mp4-duration";
+import {
+  fetchR2BucketList,
+  formatR2BucketPickerLabel,
+  parseR2PickerSelectValue,
+  registerR2BucketVideo,
+  registeredVideoForR2BucketItem,
+  r2PickerSelectValue,
+  unregisteredR2BucketItems,
+  type AdminVideo,
+  type R2BucketItem,
+} from "@/lib/r2-videos";
 import { fetchYouTubeDurationSec } from "@/lib/youtube-duration";
 
 type Kind = "countdown" | "exercise" | "rest";
@@ -102,6 +114,44 @@ const THUMB: Record<string, string> = {
   "덤벨 숄더 프레스": "/media/thumb-shoulder-press.jpg",
   "얼터네이트 숄더 프레스": "/media/thumb-alt-press.jpg",
 };
+
+function stepVideoPickFingerprint(step: Step | undefined): string {
+  if (!step) return "";
+  return [step.kind, step.label, step.videoId ?? "", step.seconds, step.screenId ?? "", step.subtitle ?? ""].join("\0");
+}
+
+function adminVideoToVideoItem(video: AdminVideo): VideoItem {
+  return {
+    id: video.id,
+    name: video.name,
+    url: video.url,
+    durationSec: video.durationSec,
+    thumbnailUrl: video.thumbnailUrl,
+    width: video.width,
+    height: video.height,
+    status: video.status,
+  };
+}
+
+async function loadR2BucketItemsForBuilder(): Promise<{
+  items: R2BucketItem[];
+  publicBaseConfigured: boolean;
+}> {
+  const maxPages = 5;
+  let items: R2BucketItem[] = [];
+  let cursor: string | undefined;
+  let truncated = false;
+  let publicBaseConfigured = true;
+  for (let page = 0; page < maxPages; page++) {
+    const res = await fetchR2BucketList(cursor ? { cursor } : undefined);
+    items = items.concat(res.items);
+    publicBaseConfigured = res.publicBaseConfigured;
+    truncated = res.truncated;
+    cursor = res.cursor ?? undefined;
+    if (!truncated || !cursor) break;
+  }
+  return { items, publicBaseConfigured };
+}
 
 function clock(total: number) {
   const safe = Math.max(0, Math.floor(total));
@@ -382,6 +432,10 @@ export function BuilderScreen({
     restImageUrl: "/skins/neon-arcade/rest_image.jpg",
   });
   const [videos, setVideos] = useState<VideoItem[]>([]);
+  const [r2BucketItems, setR2BucketItems] = useState<R2BucketItem[]>([]);
+  const [r2PublicBaseConfigured, setR2PublicBaseConfigured] = useState(true);
+  const [r2BucketListFailed, setR2BucketListFailed] = useState(false);
+  const [r2PickBusy, setR2PickBusy] = useState(false);
   const [audioItems, setAudioItems] = useState<AudioItem[]>([]);
   const [voicePacks, setVoicePacks] = useState<VoicePackItem[]>([]);
   const [skins, setSkins] = useState<SkinItem[]>([]);
@@ -421,6 +475,7 @@ export function BuilderScreen({
   const stepRemainRef = useRef<number | null>(null);
   const selectedRef = useRef(0);
   const stepsRef = useRef<Step[]>([]);
+  const videosRef = useRef(videos);
   const nameDefaultUntouched = useRef(false);
 
   function remember(program: Program) {
@@ -457,6 +512,18 @@ export function BuilderScreen({
       setSkins(skinList.items);
       setAudioItems(audioList.items);
       setVoicePacks(packList.items);
+      if (cloud) {
+        void loadR2BucketItemsForBuilder()
+          .then((data) => {
+            setR2BucketItems(data.items);
+            setR2PublicBaseConfigured(data.publicBaseConfigured);
+            setR2BucketListFailed(false);
+          })
+          .catch(() => {
+            setR2BucketItems([]);
+            setR2BucketListFailed(true);
+          });
+      }
       // Never silently open another program when there is no initialId.
       if (!initialId) {
         setEmpty(true);
@@ -656,6 +723,10 @@ export function BuilderScreen({
   }, [steps]);
 
   useEffect(() => {
+    videosRef.current = videos;
+  }, [videos]);
+
+  useEffect(() => {
     previewPlayingRef.current = previewPlaying;
   }, [previewPlaying]);
 
@@ -790,6 +861,66 @@ export function BuilderScreen({
       hasVideoSlot,
       videoDurationSec: video?.durationSec,
     });
+  }
+
+  const unregisteredR2PickerItems = useMemo(() => {
+    if (!isCloudDataMode()) return [];
+    return unregisteredR2BucketItems(r2BucketItems, videos);
+  }, [r2BucketItems, videos]);
+
+  function applyVideoPickAtStep(
+    stepIndex: number,
+    video: VideoItem,
+    guardFingerprint?: string,
+  ) {
+    const step = stepsRef.current[stepIndex];
+    if (!step) return;
+    if (guardFingerprint && stepVideoPickFingerprint(step) !== guardFingerprint) return;
+    const screen = step.screenId ? skinScreens.find((s) => s.id === step.screenId) : undefined;
+    const patch: Partial<Step> = {
+      videoId: video.id,
+      label: isHtmlSkin ? step.label : step.label || video.name || "새 운동",
+      ...timingPatchWhenVideoPicked(step.durationUserEdited, defaultVideoStepTiming(screen, video)),
+    };
+    update(stepIndex, patch);
+  }
+
+  async function handleR2VideoPick(stepIndex: number, key: string) {
+    if (r2PickBusy) return;
+    const item = r2BucketItems.find((row) => row.key === key);
+    if (!item) return;
+
+    const guardFingerprint = stepVideoPickFingerprint(stepsRef.current[stepIndex]);
+    if (!guardFingerprint) return;
+
+    const existing = registeredVideoForR2BucketItem(item, videosRef.current);
+    if (existing) {
+      const video = videosRef.current.find((v) => v.id === existing.id);
+      if (video) applyVideoPickAtStep(stepIndex, video, guardFingerprint);
+      return;
+    }
+
+    if (!r2PublicBaseConfigured || !item.url) return;
+
+    setR2PickBusy(true);
+    setError("");
+    try {
+      const durationSec = await readMp4DurationSec(item.url);
+      const created = await registerR2BucketVideo(item.key, durationSec != null ? { durationSec } : {});
+      const videoItem = adminVideoToVideoItem(created);
+      setVideos((cur) => (cur.some((v) => v.id === created.id) ? cur : [videoItem, ...cur]));
+      setR2BucketItems((cur) =>
+        cur.map((row) => (row.key === key ? { ...row, registeredVideoId: created.id } : row)),
+      );
+
+      const step = stepsRef.current[stepIndex];
+      if (!step || stepVideoPickFingerprint(step) !== guardFingerprint) return;
+      applyVideoPickAtStep(stepIndex, videoItem, guardFingerprint);
+    } catch {
+      setError("R2 영상 등록에 실패했어요");
+    } finally {
+      setR2PickBusy(false);
+    }
   }
 
   function defaultVideoStepTiming(screen: SkinScreenListItem | undefined, video?: VideoItem) {
@@ -1901,7 +2032,13 @@ export function BuilderScreen({
                         <select
                           className="input"
                           value={current.videoId ?? ""}
+                          disabled={r2PickBusy}
                           onChange={(event) => {
+                            const r2Key = parseR2PickerSelectValue(event.target.value);
+                            if (r2Key) {
+                              void handleR2VideoPick(selected, r2Key);
+                              return;
+                            }
                             const video = videos.find((item) => item.id === event.target.value);
                             const patch: Partial<Step> = {
                               videoId: event.target.value || null,
@@ -1922,7 +2059,25 @@ export function BuilderScreen({
                               {video.name}
                             </option>
                           ))}
+                          {isCloudDataMode() ? (
+                            <optgroup label="R2 버킷 (미등록)">
+                              {!r2PublicBaseConfigured ? (
+                                <option disabled value="__r2_public_base_missing__">
+                                  R2_PUBLIC_BASE_URL 설정 필요
+                                </option>
+                              ) : (
+                                unregisteredR2PickerItems.map((item) => (
+                                  <option key={item.key} value={r2PickerSelectValue(item.key)}>
+                                    {formatR2BucketPickerLabel(item)}
+                                  </option>
+                                ))
+                              )}
+                            </optgroup>
+                          ) : null}
                         </select>
+                        {r2BucketListFailed ? (
+                          <small style={{ color: "var(--muted, #6b7280)" }}>R2 버킷 목록을 불러오지 못했어요</small>
+                        ) : null}
                         {(() => {
                           const picked = videos.find((video) => video.id === current.videoId);
                           return picked ? (

@@ -1,5 +1,16 @@
+import {
+  displayNameFromR2ObjectKey,
+  filterUnregisteredR2BucketItems,
+  registeredVideoForR2BucketItem,
+} from "@mvn/shared";
 import { api, apiUrl, ApiError } from "./api";
 import { isCloudDataMode } from "./data-mode";
+
+export {
+  displayNameFromR2ObjectKey,
+  filterUnregisteredR2BucketItems as unregisteredR2BucketItems,
+  registeredVideoForR2BucketItem,
+};
 
 /** Must match apps/cloud `MAX_UPLOAD_BYTES`. */
 export const R2_MAX_UPLOAD_BYTES = 95 * 1024 * 1024;
@@ -65,6 +76,23 @@ export function validateR2Mp4File(file: File): string | null {
     return `파일 크기는 95MB(${R2_MAX_UPLOAD_BYTES}바이트) 이하여야 해요`;
   }
   return null;
+}
+
+export const R2_PICKER_VALUE_PREFIX = "r2:";
+
+export function r2PickerSelectValue(key: string): string {
+  return `${R2_PICKER_VALUE_PREFIX}${key}`;
+}
+
+export function parseR2PickerSelectValue(value: string): string | null {
+  if (!value.startsWith(R2_PICKER_VALUE_PREFIX)) return null;
+  const key = value.slice(R2_PICKER_VALUE_PREFIX.length);
+  return key.length ? key : null;
+}
+
+export function formatR2BucketPickerLabel(item: Pick<R2BucketItem, "key" | "size">): string {
+  const mb = (item.size / (1024 * 1024)).toFixed(2);
+  return `${displayNameFromR2ObjectKey(item.key)} · ${mb} MB`;
 }
 
 export async function fetchR2BucketList(params?: {
