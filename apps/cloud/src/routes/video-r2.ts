@@ -1,3 +1,4 @@
+import { parseR2VideoUploadFolder } from "@mvn/shared/r2-upload-folder";
 import { validateVideoInput } from "@mvn/shared/validate";
 import { first, query, run } from "../db";
 import type { CloudEnv } from "../env";
@@ -109,7 +110,21 @@ export async function handleVideoUpload(request: Request, env: CloudEnv): Promis
     return nestError("파일 이름은 .mp4로 끝나야 해요", 415);
   }
 
-  const key = sanitizeVideoKey(fileName);
+  let uploadFolderPrefix = "videos/";
+  if (url.searchParams.has("folder")) {
+    const parsed = parseR2VideoUploadFolder(url.searchParams.get("folder") ?? "");
+    if (!parsed.ok) {
+      return nestError(parsed.message, 400);
+    }
+    uploadFolderPrefix = parsed.prefix;
+  }
+
+  const key = sanitizeVideoKey(fileName, Date.now(), uploadFolderPrefix);
+  const keyErr = validateR2ObjectKeyPath(key, 1024);
+  if (keyErr) {
+    return nestError(keyErr, 400);
+  }
+
   const uploadedIso = new Date().toISOString();
 
   await env.VIDEOS_BUCKET.put(key, request.body, {

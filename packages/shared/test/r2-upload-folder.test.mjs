@@ -1,0 +1,44 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  parseR2VideoUploadFolder,
+  r2VideoUploadFolderBlockedReason,
+  R2_VIDEO_UPLOAD_FOLDER_MAX_LEN,
+  validateR2ObjectKeyPath,
+} from "../src/r2-upload-folder.ts";
+
+test("parseR2VideoUploadFolder accepts videos paths and normalizes trailing slash", () => {
+  assert.deepEqual(parseR2VideoUploadFolder("videos"), { ok: true, prefix: "videos/" });
+  assert.deepEqual(parseR2VideoUploadFolder("videos/"), { ok: true, prefix: "videos/" });
+  assert.deepEqual(parseR2VideoUploadFolder("videos/sub"), { ok: true, prefix: "videos/sub/" });
+  assert.deepEqual(parseR2VideoUploadFolder("videos/sub/"), { ok: true, prefix: "videos/sub/" });
+});
+
+test("parseR2VideoUploadFolder rejects paths outside videos/", () => {
+  assert.equal(parseR2VideoUploadFolder("").ok, false);
+  assert.equal(parseR2VideoUploadFolder("   ").ok, false);
+  assert.equal(parseR2VideoUploadFolder("QA-TEST-folder/").ok, false);
+  assert.equal(parseR2VideoUploadFolder("other/").ok, false);
+});
+
+test("parseR2VideoUploadFolder reuses key path rules", () => {
+  assert.match(parseR2VideoUploadFolder("videos/../evil").message, /\./);
+  assert.match(parseR2VideoUploadFolder("videos\\sub").message, /백슬래시/);
+  assert.match(validateR2ObjectKeyPath("videos\\sub", 512), /백슬래시/);
+  assert.match(parseR2VideoUploadFolder("/videos/sub").message, /\//);
+  assert.match(parseR2VideoUploadFolder("videos//sub").message, /연속/);
+  assert.ok(parseR2VideoUploadFolder("videos/\x01sub").ok === false);
+  const tooLong = `videos/${"a".repeat(R2_VIDEO_UPLOAD_FOLDER_MAX_LEN)}`;
+  assert.match(parseR2VideoUploadFolder(tooLong).message, /길이/);
+});
+
+test("r2VideoUploadFolderBlockedReason for listing prefix", () => {
+  assert.equal(r2VideoUploadFolderBlockedReason("videos/sub/"), null);
+  assert.equal(r2VideoUploadFolderBlockedReason(""), "업로드는 videos/ 폴더 아래에서만 할 수 있어요");
+  assert.ok(r2VideoUploadFolderBlockedReason("QA-TEST-folder/"));
+});
+
+test("validateR2ObjectKeyPath shared helper", () => {
+  assert.equal(validateR2ObjectKeyPath("videos/ok", 1024), null);
+  assert.ok(validateR2ObjectKeyPath("bad..key", 1024));
+});

@@ -130,6 +130,7 @@ export function uploadR2VideoMp4(
   options: {
     register?: boolean;
     durationSec?: number;
+    folder?: string;
     onProgress?: (percent: number) => void;
   } = {},
 ): Promise<R2UploadResult> {
@@ -140,6 +141,9 @@ export function uploadR2VideoMp4(
     if (register) q.set("register", "1");
     if (register && options.durationSec != null && Number.isInteger(options.durationSec) && options.durationSec >= 1 && options.durationSec <= 3600) {
       q.set("durationSec", String(options.durationSec));
+    }
+    if (options.folder) {
+      q.set("folder", options.folder);
     }
     const query = q.toString();
     const url = apiUrl(`/admin/v1/videos/upload${query ? `?${query}` : ""}`);

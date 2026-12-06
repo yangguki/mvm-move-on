@@ -251,6 +251,65 @@ test("handleVideoUpload stores object and returns url null without public base",
   assert.equal(bucket.objects.size, 1);
 });
 
+test("handleVideoUpload folder query param", async () => {
+  const bucket = createFakeBucket();
+  const env = {
+    DB: await createTestDb(),
+    VIDEOS_BUCKET: bucket,
+    R2_PUBLIC_BASE_URL: "https://pub.r2.dev/bucket",
+  };
+  const body = new Uint8Array([9, 9]);
+
+  const makeReq = (query) =>
+    new Request(`http://local/api/admin/v1/videos/upload?${query}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "video/mp4",
+        "Content-Length": String(body.byteLength),
+        "X-File-Name": encodeURIComponent("clip.mp4"),
+      },
+      body,
+    });
+
+  const defaultRes = await handleVideoUpload(makeReq("register=1"), env);
+  assert.equal(defaultRes.status, 201);
+  const defaultJson = await defaultRes.json();
+  assert.match(defaultJson.key, /^videos\/\d+-clip\.mp4$/);
+
+  bucket.objects.clear();
+
+  const subRes = await handleVideoUpload(makeReq("folder=videos%2Fsub"), env);
+  assert.equal(subRes.status, 201);
+  const subJson = await subRes.json();
+  assert.match(subJson.key, /^videos\/sub\/\d+-clip\.mp4$/);
+
+  const videosOnlyRes = await handleVideoUpload(makeReq("folder=videos"), env);
+  assert.equal(videosOnlyRes.status, 201);
+  const videosOnlyJson = await videosOnlyRes.json();
+  assert.match(videosOnlyJson.key, /^videos\/\d+-clip\.mp4$/);
+
+  const badCases = [
+    "folder=QA-TEST-folder",
+    "folder=other",
+    "folder=",
+    "folder=videos%2F..%2Fevil",
+    "folder=%5Cvideos",
+    "folder=%2Fvideos",
+    "folder=videos%2F%2Fsub",
+  ];
+  for (const q of badCases) {
+    const before = bucket.objects.size;
+    const res = await handleVideoUpload(makeReq(q), env);
+    assert.equal(res.status, 400, q);
+    assert.equal(bucket.objects.size, before, q);
+  }
+});
+
+test("sanitizeVideoKey optional folder prefix", () => {
+  assert.equal(sanitizeVideoKey("x.mp4", 42), "videos/42-x.mp4");
+  assert.equal(sanitizeVideoKey("x.mp4", 42, "videos/sub/"), "videos/sub/42-x.mp4");
+});
+
 test("handleVideoUpload rejects missing bucket and bad content type", async () => {
   const env = { DB: await createTestDb() };
   const req = new Request("http://local/upload?name=x.mp4", {

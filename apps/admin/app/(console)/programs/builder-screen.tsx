@@ -2157,6 +2157,30 @@ export function BuilderScreen({
                           pickBusy={r2PickBusy}
                           pickError={r2FolderPickError}
                           onPick={handleR2FolderModalPick}
+                          onUploaded={(result) => {
+                            const video = result.video;
+                            if (!video) return;
+                            const videoItem = adminVideoToVideoItem(video);
+                            setVideos((cur) => (cur.some((v) => v.id === video.id) ? cur : [videoItem, ...cur]));
+                            setR2BucketItems((cur) => {
+                              const hasKey = cur.some((row) => row.key === result.key);
+                              if (hasKey) {
+                                return cur.map((row) =>
+                                  row.key === result.key ? { ...row, registeredVideoId: video.id } : row,
+                                );
+                              }
+                              return [
+                                {
+                                  key: result.key,
+                                  size: result.size,
+                                  uploaded: result.uploaded,
+                                  url: result.url,
+                                  registeredVideoId: video.id,
+                                },
+                                ...cur,
+                              ];
+                            });
+                          }}
                         />
                         {(() => {
                           const picked = videos.find((video) => video.id === current.videoId);

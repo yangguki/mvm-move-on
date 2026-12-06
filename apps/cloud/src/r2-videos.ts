@@ -3,7 +3,41 @@ export const MAX_UPLOAD_BYTES = 95 * 1024 * 1024;
 
 const VIDEO_KEY_PREFIX = "videos/";
 
-export function sanitizeVideoKey(fileName: string, now: Date | number = Date.now()): string {
+const R2_KEY_CONTROL_CHARS = /[\x00-\x1f\x7f]/;
+
+/** Returns Korean error message when invalid, else null (mirrors @mvn/shared validateR2ObjectKeyPath). */
+export function validateR2ObjectKeyPath(path: string, maxLen: number): string | null {
+  if (path.length > maxLen) {
+    return `키 길이는 ${maxLen}자 이하여야 해요`;
+  }
+  if (path.includes("\\")) {
+    return "키에 백슬래시를 사용할 수 없어요";
+  }
+  if (path.startsWith("/")) {
+    return "키는 /로 시작할 수 없어요";
+  }
+  if (path.includes("//")) {
+    return "키에 연속된 /를 사용할 수 없어요";
+  }
+  if (R2_KEY_CONTROL_CHARS.test(path)) {
+    return "키에 제어 문자를 사용할 수 없어요";
+  }
+  for (const segment of path.split("/")) {
+    if (segment === "." || segment === "..") {
+      return "키에 . 또는 .. 세그먼트를 사용할 수 없어요";
+    }
+  }
+  if (path.includes("..")) {
+    return "키에 ..를 사용할 수 없어요";
+  }
+  return null;
+}
+
+export function sanitizeVideoKey(
+  fileName: string,
+  now: Date | number = Date.now(),
+  folderPrefix: string = VIDEO_KEY_PREFIX,
+): string {
   const ts =
     now instanceof Date
       ? [
@@ -47,7 +81,8 @@ export function sanitizeVideoKey(fileName: string, now: Date | number = Date.now
     }
   }
 
-  return `${VIDEO_KEY_PREFIX}${ts}-${sanitized}.mp4`;
+  const prefix = folderPrefix.endsWith("/") ? folderPrefix : `${folderPrefix}/`;
+  return `${prefix}${ts}-${sanitized}.mp4`;
 }
 
 export function encodeR2KeyForUrl(key: string): string {
@@ -65,36 +100,6 @@ export function publicUrlForKey(base: string | undefined | null, key: string): s
 
 export function isVideoObjectKey(key: string): boolean {
   return key.startsWith(VIDEO_KEY_PREFIX);
-}
-
-const R2_KEY_CONTROL_CHARS = /[\x00-\x1f\x7f]/;
-
-/** Returns Korean error message when invalid, else null. */
-export function validateR2ObjectKeyPath(path: string, maxLen: number): string | null {
-  if (path.length > maxLen) {
-    return `키 길이는 ${maxLen}자 이하여야 해요`;
-  }
-  if (path.includes("\\")) {
-    return "키에 백슬래시를 사용할 수 없어요";
-  }
-  if (path.startsWith("/")) {
-    return "키는 /로 시작할 수 없어요";
-  }
-  if (path.includes("//")) {
-    return "키에 연속된 /를 사용할 수 없어요";
-  }
-  if (R2_KEY_CONTROL_CHARS.test(path)) {
-    return "키에 제어 문자를 사용할 수 없어요";
-  }
-  for (const segment of path.split("/")) {
-    if (segment === "." || segment === "..") {
-      return "키에 . 또는 .. 세그먼트를 사용할 수 없어요";
-    }
-  }
-  if (path.includes("..")) {
-    return "키에 ..를 사용할 수 없어요";
-  }
-  return null;
 }
 
 export function isRegisterableMp4ObjectKey(key: string): boolean {
