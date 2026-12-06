@@ -460,11 +460,25 @@ function togglePause() {
   skinIframe?.contentWindow?.postMessage({ type: isPaused ? "mvn:pause" : "mvn:resume" }, "*");
 }
 
+const PLAY_STEP_NEXT_KEYS = new Set(["ArrowRight", "MediaTrackNext"]);
+const PLAY_STEP_PREV_KEYS = new Set(["ArrowLeft", "MediaTrackPrevious"]);
+
 function handleKeydown(e: KeyboardEvent) {
   if (currentScreen === "play") {
     if (e.key === "Enter" || e.keyCode === 13) {
       e.preventDefault();
       togglePause();
+      return;
+    }
+    if (PLAY_STEP_NEXT_KEYS.has(e.key)) {
+      e.preventDefault();
+      htmlSkinPlayer?.stepNext();
+      return;
+    }
+    if (PLAY_STEP_PREV_KEYS.has(e.key)) {
+      e.preventDefault();
+      htmlSkinPlayer?.stepPrev();
+      return;
     }
     if (e.key === "Escape" || e.key === "GoBack" || e.keyCode === 10009) {
       e.preventDefault();

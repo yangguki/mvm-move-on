@@ -2,6 +2,12 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Ellipsis, Plus, X } from "lucide-react";
+import {
+  isStoreProgramAssignable,
+  storeProgramOptionDisabled,
+  storeProgramOptionLabel,
+} from "@mvn/shared";
+import { TvApproveForm } from "@/components/tv-approve-form";
 import { ApiError, api } from "@/lib/api";
 
 type Store = {
@@ -18,7 +24,7 @@ type Store = {
   state: "ok" | "err" | "info" | "neutral";
 };
 
-type Program = { id: string; name: string };
+type Program = { id: string; name: string; publishedVersion: number | null };
 
 const LABEL = { ok: "정상", err: "확인 필요", info: "일부 오프라인", neutral: "대기" };
 
@@ -36,11 +42,6 @@ export function StoresScreen() {
   const [programs, setPrograms] = useState<Program[]>([]);
   const [menuOpen, setMenuOpen] = useState<string | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
-  const [pairingCode, setPairingCode] = useState("");
-  const [pairingStoreId, setPairingStoreId] = useState("");
-  const [pairingStatus, setPairingStatus] = useState<"idle" | "loading" | "success" | "error">("idle");
-  const [pairingMsg, setPairingMsg] = useState("");
-
   async function load() {
     const data = await api<{ summary: { storeCount: number; tvCount: number }; items: Store[] }>("/admin/v1/stores");
     setSummary(data.summary);
@@ -94,13 +95,16 @@ export function StoresScreen() {
     if (!editStore) return;
     setError("");
     try {
+      const initialProgramId = editStore.program?.id ?? null;
+      const programChanged = editProgramId !== initialProgramId;
+      const payload: { name: string; isActive: boolean; programId?: string | null } = {
+        name: editName.trim(),
+        isActive: editIsActive,
+      };
+      if (programChanged) payload.programId = editProgramId;
       await api(`/admin/v1/stores/${editStore.id}`, {
         method: "PATCH",
-        body: JSON.stringify({
-          name: editName.trim(),
-          programId: editProgramId,
-          isActive: editIsActive,
-        }),
+        body: JSON.stringify(payload),
       });
       setEditStore(null);
       await load();
@@ -139,42 +143,13 @@ export function StoresScreen() {
     }
   }
 
-  async function approvePairing(event: FormEvent) {
-    event.preventDefault();
-    if (!pairingStoreId) {
-      setPairingStatus("error");
-      setPairingMsg("지점을 선택해 주세요");
-      return;
-    }
-    if (!/^\d{6}$/.test(pairingCode)) {
-      setPairingStatus("error");
-      setPairingMsg("6자리 숫자 코드가 필요해요");
-      return;
-    }
-    const chosenStore = items.find((s) => s.id === pairingStoreId);
-    setPairingStatus("loading");
-    setPairingMsg("");
-    try {
-      const res = await api<{ ok: boolean; device: { code: string; name: string }; store?: { name: string } }>(
-        "/admin/v1/approve-pairing",
-        {
-          method: "POST",
-          body: JSON.stringify({ code: pairingCode, storeId: pairingStoreId }),
-        },
-      );
-      setPairingStatus("success");
-      const storeName = res.store?.name ?? chosenStore?.name ?? "";
-      setPairingMsg(`TV 승인 완료 (${storeName}): ${res.device.code}`);
-      setPairingCode("");
-      await load();
-      setTimeout(() => { setPairingStatus("idle"); setPairingMsg(""); }, 3000);
-    } catch (caught) {
-      setPairingStatus("error");
-      setPairingMsg(caught instanceof ApiError ? caught.message : "승인 실패");
-    }
-  }
-
   const attention = items.filter((store) => store.offline > 0).length;
+  const hasPublishedProgram = programs.some((p) => isStoreProgramAssignable(p.publishedVersion));
+  const selectedProgram = programs.find((p) => p.id === editProgramId);
+  const showUnpublishedAssignedNote =
+    !!editProgramId &&
+    selectedProgram != null &&
+    !isStoreProgramAssignable(selectedProgram.publishedVersion);
 
   return (
     <div className="ops">
@@ -191,40 +166,11 @@ export function StoresScreen() {
         </button>
       </div>
       {error ? <p className="form-error">{error}</p> : null}
-      <form className="card pair-box" onSubmit={(event) => void approvePairing(event)} style={{ marginBottom: 16 }}>
-        <span style={{ fontWeight: 600, marginRight: 8 }}>TV 승인</span>
-        <select
-          className="input"
-          style={{ width: 160 }}
-          aria-label="승인할 지점"
-          value={pairingStoreId}
-          onChange={(e) => setPairingStoreId(e.target.value)}
-          required
-        >
-          <option value="">지점 선택</option>
-          {items.filter((s) => s.isActive).map((store) => (
-            <option key={store.id} value={store.id}>
-              {store.name}
-            </option>
-          ))}
-        </select>
-        <input
-          className="input"
-          style={{ width: 120 }}
-          placeholder="6자리 코드"
-          value={pairingCode}
-          onChange={(e) => setPairingCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
-          maxLength={6}
-        />
-        <button type="submit" className="btn btn-primary btn-sm" disabled={pairingStatus === "loading"}>
-          {pairingStatus === "loading" ? "승인 중..." : "승인"}
-        </button>
-        {pairingMsg && (
-          <span style={{ marginLeft: 12, color: pairingStatus === "success" ? "var(--volt-700)" : "var(--err-700)" }}>
-            {pairingMsg}
-          </span>
-        )}
-      </form>
+      <TvApproveForm
+        stores={items.filter((s) => s.isActive).map((s) => ({ id: s.id, name: s.name }))}
+        onSuccess={() => load()}
+        style={{ marginBottom: 16 }}
+      />
       {open ? (
         <form className="card pair-box" onSubmit={(event) => void create(event)}>
           <input className="input" style={{ width: 220 }} placeholder="지점 이름" value={name} onChange={(event) => setName(event.target.value)} required />
@@ -331,9 +277,26 @@ export function StoresScreen() {
                   <select className="input" value={editProgramId ?? ""} onChange={(e) => setEditProgramId(e.target.value || null)}>
                     <option value="">선택 안 함</option>
                     {programs.map((p) => (
-                      <option key={p.id} value={p.id}>{p.name}</option>
+                      <option
+                        key={p.id}
+                        value={p.id}
+                        disabled={storeProgramOptionDisabled(p.publishedVersion, p.id, editProgramId)}
+                      >
+                        {storeProgramOptionLabel(p.name, p.publishedVersion)}
+                      </option>
                     ))}
                   </select>
+                  {!hasPublishedProgram ? (
+                    <p className="subtle" style={{ marginTop: 8 }}>
+                      발행된 프로그램이 없어요. 프로그램을 발행한 뒤 지점에 배정할 수 있어요.
+                    </p>
+                  ) : null}
+                  {showUnpublishedAssignedNote ? (
+                    <p className="subtle" style={{ marginTop: 8 }}>
+                      현재 지정된 프로그램은 미발행 상태예요. 다른 항목을 저장할 때는 그대로 유지되며, 발행 후에만 새 프로그램으로
+                      바꿀 수 있어요.
+                    </p>
+                  ) : null}
                 </div>
                 <div className="field" style={{ display: "flex", alignItems: "center", gap: 8 }}>
                   <input type="checkbox" id="isActive" checked={editIsActive} onChange={(e) => setEditIsActive(e.target.checked)} />

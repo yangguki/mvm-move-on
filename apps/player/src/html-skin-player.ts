@@ -10,6 +10,7 @@ import {
   PLAYBACK_COUNTDOWN_FALLBACK_MS,
   computeHtmlSkinSlotOverlayBox,
   directMediaSlotOverlayCss,
+  resolvePlayStepNav,
   resolveStepScreen,
   youtubeCoverTransform,
   youtubeThumbnailUrl,
@@ -88,6 +89,8 @@ export class HtmlSkinPlayer {
   private preloadWaitTimer: number | null = null;
   private mediaPool: MediaPool<HTMLVideoElement> | null = null;
   private preloadUrlById = new Map<string, string>();
+  private lastStepNavAt = 0;
+  private static readonly STEP_NAV_DEBOUNCE_MS = 250;
   private readonly playbackCountdown = createPlaybackCountdownController({
     fallbackMs: PLAYBACK_COUNTDOWN_FALLBACK_MS,
     schedule: (fn, ms) => window.setTimeout(fn, ms),
@@ -134,18 +137,48 @@ export class HtmlSkinPlayer {
     } else if (this.playbackCountdown.hasStarted()) {
       this.startTickTimer();
     }
+    this.syncSlotPlaybackPaused();
+  }
+
+  /** Remote next step (ArrowRight / MediaTrackNext). Paused: stay paused with full countdown on new item. */
+  stepNext(): void {
+    this.applyStepNav("next");
+  }
+
+  /** Remote previous step (ArrowLeft / MediaTrackPrevious). First item: restart from full duration. */
+  stepPrev(): void {
+    this.applyStepNav("prev");
+  }
+
+  private syncSlotPlaybackPaused(): void {
     this.slotMounts.forEach((mount) => {
       if (mount.kind === "video") {
         const video = mount.el as HTMLVideoElement;
-        if (paused) video.pause();
+        if (this.paused) video.pause();
         else void video.play();
         return;
       }
       if (mount.kind === "youtube" && mount.ytPlayer) {
-        if (paused) mount.ytPlayer.pauseVideo();
+        if (this.paused) mount.ytPlayer.pauseVideo();
         else mount.ytPlayer.playVideo();
       }
     });
+  }
+
+  private applyStepNav(direction: "next" | "prev"): void {
+    if (!this.program) return;
+    const now = Date.now();
+    if (now - this.lastStepNavAt < HtmlSkinPlayer.STEP_NAV_DEBOUNCE_MS) return;
+    this.lastStepNavAt = now;
+    const items = this.program.playItems;
+    const nav = resolvePlayStepNav(this.index, items.length, direction);
+    if (nav.kind === "done") {
+      this.callbacks.onDone();
+      return;
+    }
+    const target = nav.kind === "restart" ? 0 : nav.index;
+    this.showStep(target);
+    if (this.paused) this.syncSlotPlaybackPaused();
   }
 
   start(program: HtmlSkinProgram): void {
@@ -403,13 +436,17 @@ export class HtmlSkinPlayer {
       if (mainMount) {
         const main = mainMount.el as HTMLVideoElement;
         const gen = this.mountGeneration;
-        if (!main.paused && main.readyState >= 2) {
+        if (!this.paused && !main.paused && main.readyState >= 2) {
           this.playbackCountdown.notifyPlaybackStarted();
         }
-        void main.play().then(() => {
-          if (gen !== this.mountGeneration) return;
-          if (!main.paused) this.playbackCountdown.notifyPlaybackStarted();
-        });
+        if (!this.paused) {
+          void main.play().then(() => {
+            if (gen !== this.mountGeneration) return;
+            if (!main.paused) this.playbackCountdown.notifyPlaybackStarted();
+          });
+        } else {
+          main.pause();
+        }
       }
     };
   }

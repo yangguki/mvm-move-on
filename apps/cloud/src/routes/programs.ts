@@ -15,6 +15,7 @@ import {
 import { first, parseJsonColumn, query, run, stringifyJsonColumn, updateWithRev } from "../db";
 import type { CloudEnv } from "../env";
 import { json, nestConflict, nestError } from "../http";
+import { programSaveMissingRevResponse } from "../programs-rev-guard";
 import {
   asDraft,
   currentHtmlScreenVersions,
@@ -153,32 +154,23 @@ export async function handleProgramSave(request: Request, env: CloudEnv, id: str
   } catch (error) {
     return nestError(error instanceof Error ? error.message : "프로그램 draft가 올바르지 않아요", 400);
   }
+  const missingRev = programSaveMissingRevResponse(body.rev);
+  if (missingRev) return missingRev;
+  const expectedRev = body.rev as number;
   const name = body.name?.trim() || current.name;
   const now = new Date().toISOString();
   const draftJson = stringifyJsonColumn(draft);
-  if (typeof body.rev === "number") {
-    const locked = await updateWithRev(
-      env,
-      "programs",
-      id,
-      body.rev,
-      "name = ?, status = 'draft', draft = ?, draft_updated_at = ?",
-      [name, draftJson, now],
-    );
-    if (!locked.ok) {
-      if (locked.reason === "not_found") return nestError("프로그램을 찾을 수 없어요", 404);
-      return nestConflict({ message: "다른 곳에서 변경됨, 새로고침 필요" });
-    }
-  } else {
-    await run(
-      env.DB,
-      `UPDATE programs SET name = ?, status = 'draft', draft = ?, draft_updated_at = ?, updated_at = ?, rev = rev + 1 WHERE id = ?`,
-      name,
-      draftJson,
-      now,
-      now,
-      id,
-    );
+  const locked = await updateWithRev(
+    env,
+    "programs",
+    id,
+    expectedRev,
+    "name = ?, status = 'draft', draft = ?, draft_updated_at = ?",
+    [name, draftJson, now],
+  );
+  if (!locked.ok) {
+    if (locked.reason === "not_found") return nestError("프로그램을 찾을 수 없어요", 404);
+    return nestConflict({ message: "다른 곳에서 변경됨, 새로고침 필요" });
   }
   const row = await loadProgram(env.DB, id);
   const published = await getPublishedSnapshot(env.DB, row!.id, row!.published_version);

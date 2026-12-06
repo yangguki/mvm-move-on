@@ -11,3 +11,4 @@ export * from "./skin-screen-input";
 export * from "./skin-screen-ops";
 export * from "./skin-screen-present";
 export * from "./skin-screen-usage";
+export * from "./store-program-select";

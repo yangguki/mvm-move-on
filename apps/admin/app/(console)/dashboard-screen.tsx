@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowRight, ChevronDown, ChevronRight, Link2, Monitor, MonitorOff, Plus, WifiOff } from "lucide-react";
 import { ApiError, api } from "@/lib/api";
+import { consumeCloudHiddenNavNotice } from "@/lib/data-mode";
 
 type Dashboard = {
   dateLabel: string;
@@ -43,6 +44,11 @@ export function DashboardScreen() {
   const [devices, setDevices] = useState<Device[]>([]);
   const [programs, setPrograms] = useState(0);
   const [error, setError] = useState("");
+  const [cloudNavNotice, setCloudNavNotice] = useState(false);
+
+  useEffect(() => {
+    if (consumeCloudHiddenNavNotice()) setCloudNavNotice(true);
+  }, []);
 
   useEffect(() => {
     void Promise.all([
@@ -73,7 +79,18 @@ export function DashboardScreen() {
   }
 
   if (error) return <p className="form-error">{error}</p>;
-  if (!data) return <p className="subtle">운영 현황을 불러오는 중이에요</p>;
+  if (!data) {
+    return (
+      <>
+        {cloudNavNotice ? (
+          <p className="form-error" role="status">
+            클라우드 모드에서는 지원하지 않는 메뉴예요
+          </p>
+        ) : null}
+        <p className="subtle">운영 현황을 불러오는 중이에요</p>
+      </>
+    );
+  }
 
   const lead = devices.find((device) => device.status === "ok" && device.progress);
   const onlineWidth = data.online.total ? Math.round((data.online.count / data.online.total) * 100) : 0;
@@ -81,6 +98,11 @@ export function DashboardScreen() {
 
   return (
     <>
+      {cloudNavNotice ? (
+        <p className="form-error" role="status" style={{ margin: "0 0 12px" }}>
+          클라우드 모드에서는 지원하지 않는 메뉴예요
+        </p>
+      ) : null}
       <div className="dash">
         <div className="page-head">
           <div>

@@ -10,3 +10,4 @@ export * from "./playback-countdown";
 export * from "./video-preload";
 export * from "./video-duration";
 export * from "./r2-bucket-picker";
+export * from "./player-play-step-nav";

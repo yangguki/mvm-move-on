@@ -4,6 +4,7 @@ import { Suspense, useCallback, useEffect, useState, type MouseEvent } from "rea
 import { useRouter, useSearchParams } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
 import { ArrowLeft, Plus, AlertCircle, Trash2 } from "lucide-react";
+import { useUnsavedChangesGuard } from "@/lib/unsaved-changes-guard";
 import { BuilderScreen } from "./builder-screen";
 
 type ProgramItem = {
@@ -146,22 +147,17 @@ function ProgramsPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const programId = searchParams.get("id")?.trim() || undefined;
-  const [dirty, setDirty] = useState(false);
+  const { confirmIfDirty } = useUnsavedChangesGuard();
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState("");
 
-  function confirmLeave(): boolean {
-    if (!dirty) return true;
-    return window.confirm("저장하지 않은 변경이 있습니다. 나가시겠습니까?");
-  }
-
   function handleSelect(id: string) {
-    if (programId && dirty && programId !== id && !confirmLeave()) return;
+    if (programId && programId !== id && !confirmIfDirty()) return;
     router.replace(`/programs?id=${encodeURIComponent(id)}`);
   }
 
   function handleBack() {
-    if (!confirmLeave()) return;
+    if (!confirmIfDirty()) return;
     router.replace("/programs");
   }
 
@@ -194,7 +190,7 @@ function ProgramsPageContent() {
           <ArrowLeft className="i" aria-hidden />
           목록으로
         </button>
-        <BuilderScreen initialId={programId} onDirtyChange={setDirty} onDeleted={handleBack} />
+        <BuilderScreen initialId={programId} onDeleted={handleBack} />
       </>
     );
   }

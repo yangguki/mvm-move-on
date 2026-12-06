@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import Link from "next/link";
 import { Check, Download, Ellipsis, ListVideo, Monitor, MonitorOff, Palette, Power, RotateCw, Search, X } from "lucide-react";
+import { TvApproveForm } from "@/components/tv-approve-form";
 import { ApiError, api } from "@/lib/api";
 
 type Device = {
@@ -171,11 +171,13 @@ export function DevicesScreen() {
             <Download className="i" aria-hidden />
             내보내기
           </button>
-          <Link href="/stores/" className="btn btn-primary">
-            지점에서 TV 승인
-          </Link>
         </div>
       </div>
+      <TvApproveForm
+        stores={stores.map((s) => ({ id: s.id, name: s.name }))}
+        onSuccess={() => load()}
+        style={{ marginBottom: 16 }}
+      />
       {error ? <p className="form-error">{error}</p> : null}
       {flash ? <p className="card pair-box" style={{ marginBottom: 16, color: "var(--ok-700)" }}>{flash}</p> : null}
       {gap ? <p className="form-error">{gap}</p> : null}

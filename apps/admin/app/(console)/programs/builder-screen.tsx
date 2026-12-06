@@ -63,6 +63,7 @@ import {
   type R2BucketItem,
 } from "@/lib/r2-videos";
 import { fetchYouTubeDurationSec } from "@/lib/youtube-duration";
+import { useUnsavedChangesGuard } from "@/lib/unsaved-changes-guard";
 
 type Kind = "countdown" | "exercise" | "rest";
 type Frame = "exercise" | "next" | "rest";
@@ -424,6 +425,7 @@ export function BuilderScreen({
   onDeleted?: () => void;
   onDirtyChange?: (dirty: boolean) => void;
 }) {
+  const { setDirty: setUnsavedDirty, confirmIfDirty } = useUnsavedChangesGuard();
   const [programId, setProgramId] = useState(initialId ?? "");
   const [name, setName] = useState("");
   const [skinOptions, setSkinOptions] = useState<SharedProgram["skin"]["options"]>({
@@ -450,6 +452,7 @@ export function BuilderScreen({
   const [savedAt, setSavedAt] = useState("");
   const [programRev, setProgramRev] = useState<number | undefined>(undefined);
   const [error, setError] = useState("");
+  const [saveConflict, setSaveConflict] = useState(false);
   const [notice, setNotice] = useState("");
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [frame, setFrame] = useState<Frame>("next");
@@ -618,8 +621,10 @@ export function BuilderScreen({
   const isDirty = !!programId && !loading && draftKey !== snapshot.current;
 
   useEffect(() => {
+    setUnsavedDirty(isDirty);
     onDirtyChange?.(isDirty);
-  }, [isDirty, onDirtyChange]);
+    return () => setUnsavedDirty(false);
+  }, [isDirty, onDirtyChange, setUnsavedDirty]);
 
   useEffect(() => {
     if (!isDirty) return;
@@ -629,11 +634,6 @@ export function BuilderScreen({
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [isDirty]);
-
-  function confirmLeave(): boolean {
-    if (!isDirty) return true;
-    return window.confirm("저장하지 않은 변경이 있습니다. 나가시겠습니까?");
-  }
 
   function syncSavedDraftBaseline(saved: Program) {
     const syncedSteps = fromShared(saved);
@@ -666,13 +666,18 @@ export function BuilderScreen({
       videos,
     });
     draftProgram.skin.options = nextSkin;
+    if (programRev == null) {
+      const msg = "rev가 필요해요. 새로고침 후 다시 시도해 주세요";
+      setError(msg);
+      throw new ApiError(msg, 400);
+    }
     try {
       const saved = await api<Program>(`/admin/v1/programs/${programId}`, {
         method: "PUT",
         body: JSON.stringify({
           name: nextName,
           draft: { items: draftProgram.items, skin: draftProgram.skin },
-          ...(programRev != null ? { rev: programRev } : {}),
+          rev: programRev,
         }),
       });
       setProgramRev(saved.rev);
@@ -683,11 +688,16 @@ export function BuilderScreen({
       setSavedAt(new Date(saved.draftUpdatedAt).toLocaleTimeString("ko-KR", { hour: "numeric", minute: "2-digit" }));
       syncSavedDraftBaseline(saved);
       setError("");
+      setSaveConflict(false);
       return saved;
     } catch (caught) {
       if (caught instanceof ApiError && caught.status === 409) {
-        setError("다른 곳에서 변경됨, 새로고침 필요");
+        setSaveConflict(true);
+        setError(
+          "다른 곳에서 이 프로그램이 변경됐어요. 새로고침하면 최신 내용을 불러와요. (지금 편집 내용은 저장되지 않았어요)",
+        );
       } else {
+        setSaveConflict(false);
         setError(caught instanceof ApiError ? caught.message : "저장하지 못했어요");
       }
       throw caught;
@@ -1528,7 +1538,7 @@ export function BuilderScreen({
           href="/"
           aria-label="대시보드"
           onClick={(event) => {
-            if (!confirmLeave()) event.preventDefault();
+            if (!confirmIfDirty()) event.preventDefault();
           }}
         >
           <ArrowLeft className="i" aria-hidden />
@@ -1609,6 +1619,14 @@ export function BuilderScreen({
       {error ? (
         <p className="form-error" style={{ margin: "8px 16px 0" }}>
           {error}
+          {saveConflict ? (
+            <>
+              {" "}
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => window.location.reload()}>
+                새로고침
+              </button>
+            </>
+          ) : null}
         </p>
       ) : null}
       {notice ? (

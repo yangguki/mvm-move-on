@@ -4,7 +4,12 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { api, clearCloudSession, clearToken, isAuthenticated } from "@/lib/api";
-import { isCloudDataMode, isNavHiddenInCloud } from "@/lib/data-mode";
+import {
+  CLOUD_HIDDEN_NAV_NOTICE_KEY,
+  isCloudDataMode,
+  isNavHiddenInCloud,
+  isPathHiddenInCloud,
+} from "@/lib/data-mode";
 import {
   Bell,
   ChevronRight,
@@ -23,6 +28,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { Logo } from "@/components/logo";
+import { useUnsavedChangesGuard } from "@/lib/unsaved-changes-guard";
 
 type NavLink = {
   href: string;
@@ -89,6 +95,7 @@ function isOn(pathname: string, href: string) {
 export function Shell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
+  const { confirmIfDirty } = useUnsavedChangesGuard();
   const [ready, setReady] = useState(false);
   const [name, setName] = useState("양인국");
   const [role, setRole] = useState("본사 관리자");
@@ -101,6 +108,16 @@ export function Shell({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!isAuthenticated()) {
       router.replace("/login");
+      return;
+    }
+    if (isPathHiddenInCloud(pathname)) {
+      setReady(false);
+      try {
+        sessionStorage.setItem(CLOUD_HIDDEN_NAV_NOTICE_KEY, "1");
+      } catch {
+        /* ignore */
+      }
+      router.replace("/");
       return;
     }
     setReady(true);
@@ -118,13 +135,14 @@ export function Shell({ children }: { children: React.ReactNode }) {
   }, [router, pathname]);
 
   async function logout() {
+    if (!confirmIfDirty()) return;
     await api("/admin/v1/auth/logout", { method: "POST" }).catch(() => undefined);
     if (isCloudDataMode()) clearCloudSession();
     else clearToken();
     router.replace("/login");
   }
 
-  if (!ready) return null;
+  if (!ready || isPathHiddenInCloud(pathname)) return null;
 
   if (pathname === "/programs" || pathname.startsWith("/programs/")) {
     return (
