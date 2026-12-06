@@ -4,6 +4,7 @@ import type { CloudEnv } from "../env";
 import { json, nestError } from "../http";
 import {
   defaultDisplayNameFromKey,
+  isRegisterableMp4ObjectKey,
   isVideoObjectKey,
   MAX_UPLOAD_BYTES,
   parseContentLength,
@@ -11,6 +12,7 @@ import {
   publicUrlForKey,
   resolveUploadFileName,
   sanitizeVideoKey,
+  validateR2ObjectKeyPath,
 } from "../r2-videos";
 import { type VideoDbRow, presentVideo } from "./video-db";
 
@@ -144,10 +146,35 @@ export async function handleVideoBucketList(request: Request, env: CloudEnv): Pr
   }
 
   const url = new URL(request.url);
-  const prefix = url.searchParams.get("prefix") ?? "videos/";
+  const delimiterRaw = url.searchParams.get("delimiter");
   const cursor = url.searchParams.get("cursor") ?? undefined;
 
-  const listed = await env.VIDEOS_BUCKET.list({ prefix, limit: LIST_LIMIT, cursor });
+  let prefix: string;
+  let listOptions: { prefix: string; limit: number; cursor?: string; delimiter?: string };
+
+  if (delimiterRaw != null && delimiterRaw !== "") {
+    if (delimiterRaw !== "/") {
+      return nestError("delimiter는 / 만 지원해요", 400);
+    }
+    prefix = url.searchParams.has("prefix") ? (url.searchParams.get("prefix") ?? "") : "";
+    const prefixErr = validateR2ObjectKeyPath(prefix, 512);
+    if (prefixErr) {
+      return nestError(prefixErr, 400);
+    }
+    if (prefix && !prefix.endsWith("/")) {
+      prefix = `${prefix}/`;
+    }
+    listOptions = { prefix, limit: LIST_LIMIT, cursor, delimiter: "/" };
+  } else {
+    prefix = url.searchParams.get("prefix") ?? "videos/";
+    const prefixErr = validateR2ObjectKeyPath(prefix, 512);
+    if (prefixErr) {
+      return nestError(prefixErr, 400);
+    }
+    listOptions = { prefix, limit: LIST_LIMIT, cursor };
+  }
+
+  const listed = await env.VIDEOS_BUCKET.list(listOptions);
 
   const videoRows = await query<VideoDbRow>(env.DB, `SELECT id, url FROM videos`);
   const urlToId = new Map(videoRows.map((row) => [row.url, row.id]));
@@ -165,12 +192,18 @@ export async function handleVideoBucketList(request: Request, env: CloudEnv): Pr
     };
   });
 
-  return json({
+  const payload: Record<string, unknown> = {
     items,
     cursor: listed.truncated ? listed.cursor : null,
     truncated: listed.truncated,
     publicBaseConfigured,
-  });
+  };
+  if (delimiterRaw === "/") {
+    payload.prefix = prefix;
+    payload.prefixes = listed.delimitedPrefixes ?? [];
+  }
+
+  return json(payload);
 }
 
 export async function handleVideoBucketRegister(request: Request, env: CloudEnv): Promise<Response> {
@@ -188,8 +221,8 @@ export async function handleVideoBucketRegister(request: Request, env: CloudEnv)
     return nestError("key가 필요해요", 400);
   }
   const key = String((body as { key: unknown }).key ?? "").trim();
-  if (!isVideoObjectKey(key)) {
-    return nestError("videos/ 아래 키만 등록할 수 있어요", 400);
+  if (!isRegisterableMp4ObjectKey(key)) {
+    return nestError(".mp4 객체 키만 등록할 수 있어요", 400);
   }
 
   const head = await env.VIDEOS_BUCKET.head(key);

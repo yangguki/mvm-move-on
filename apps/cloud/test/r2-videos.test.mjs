@@ -52,18 +52,49 @@ function createFakeBucket() {
       if (!obj) return null;
       return { size: obj.size, uploaded: obj.uploaded };
     },
-    async list({ prefix = "", limit = 1000, cursor } = {}) {
+    async list({ prefix = "", limit = 1000, cursor, delimiter } = {}) {
+      if (!delimiter) {
+        const keys = [...objects.keys()].filter((k) => k.startsWith(prefix)).sort();
+        let start = 0;
+        if (cursor) start = keys.indexOf(cursor) + 1;
+        const slice = keys.slice(start, start + limit);
+        const truncated = start + limit < keys.length;
+        return {
+          objects: slice.map((key) => ({
+            key,
+            size: objects.get(key).size,
+            uploaded: objects.get(key).uploaded,
+          })),
+          truncated,
+          cursor: truncated ? slice[slice.length - 1] : undefined,
+        };
+      }
+
       const keys = [...objects.keys()].filter((k) => k.startsWith(prefix)).sort();
+      const delimitedPrefixes = new Set();
+      const directKeys = [];
+      for (const key of keys) {
+        const rest = key.slice(prefix.length);
+        if (!rest) continue;
+        const slash = rest.indexOf("/");
+        if (slash === -1) {
+          directKeys.push(key);
+        } else {
+          delimitedPrefixes.add(`${prefix}${rest.slice(0, slash + 1)}`);
+        }
+      }
+      const prefixes = [...delimitedPrefixes].sort();
       let start = 0;
-      if (cursor) start = keys.indexOf(cursor) + 1;
-      const slice = keys.slice(start, start + limit);
-      const truncated = start + limit < keys.length;
+      if (cursor) start = directKeys.indexOf(cursor) + 1;
+      const slice = directKeys.slice(start, start + limit);
+      const truncated = start + limit < directKeys.length;
       return {
         objects: slice.map((key) => ({
           key,
           size: objects.get(key).size,
           uploaded: objects.get(key).uploaded,
         })),
+        delimitedPrefixes: prefixes,
         truncated,
         cursor: truncated ? slice[slice.length - 1] : undefined,
       };
@@ -298,6 +329,107 @@ test("handleVideoBucketDelete refuses keys outside videos/", async () => {
   const ok = await handleVideoBucketDelete(new Request("http://local?key=videos/qa-test-del.mp4"), env);
   assert.equal(ok.status, 200);
   assert.equal(bucket.objects.size, 0);
+});
+
+test("handleVideoBucketList delimiter folder tree and backward compat", async () => {
+  const bucket = createFakeBucket();
+  await bucket.put("QA-TEST-folder/sub/clip.mp4", new Uint8Array(8));
+  await bucket.put("QA-TEST-folder/sub/other.txt", new Uint8Array(1));
+  await bucket.put("QA-TEST-folder/top.mp4", new Uint8Array(4));
+  await bucket.put("QA-TEST-folder/nested/deep/x.mp4", new Uint8Array(2));
+  const env = {
+    DB: await createTestDb(),
+    VIDEOS_BUCKET: bucket,
+    R2_PUBLIC_BASE_URL: "https://pub.example",
+  };
+
+  const root = await handleVideoBucketList(new Request("http://local/bucket?delimiter=%2F&prefix="), env);
+  const rootJson = await root.json();
+  assert.equal(root.status, 200);
+  assert.equal(rootJson.prefix, "");
+  assert.ok(rootJson.prefixes.includes("QA-TEST-folder/"));
+  assert.equal(rootJson.items.length, 0);
+
+  const folder = await handleVideoBucketList(
+    new Request("http://local/bucket?delimiter=%2F&prefix=QA-TEST-folder%2F"),
+    env,
+  );
+  const folderJson = await folder.json();
+  assert.equal(folderJson.prefix, "QA-TEST-folder/");
+  assert.deepEqual(folderJson.prefixes, ["QA-TEST-folder/nested/", "QA-TEST-folder/sub/"]);
+  assert.equal(folderJson.items.length, 1);
+  assert.equal(folderJson.items[0].key, "QA-TEST-folder/top.mp4");
+
+  const sub = await handleVideoBucketList(
+    new Request("http://local/bucket?delimiter=%2F&prefix=QA-TEST-folder%2Fsub%2F"),
+    env,
+  );
+  const subJson = await sub.json();
+  assert.ok(subJson.items.some((row) => row.key === "QA-TEST-folder/sub/clip.mp4"));
+
+  const empty = await handleVideoBucketList(
+    new Request("http://local/bucket?delimiter=%2F&prefix=QA-TEST-folder%2Fnested%2Fdeep%2F"),
+    env,
+  );
+  const emptyJson = await empty.json();
+  assert.equal(emptyJson.prefixes.length, 0);
+  assert.equal(emptyJson.items.length, 1);
+
+  const badDelim = await handleVideoBucketList(new Request("http://local/bucket?delimiter=|"), env);
+  assert.equal(badDelim.status, 400);
+
+  const badPrefix = await handleVideoBucketList(
+    new Request("http://local/bucket?delimiter=%2F&prefix=..%2F"),
+    env,
+  );
+  assert.equal(badPrefix.status, 400);
+
+  await bucket.put("videos/flat-compat.mp4", new Uint8Array(3));
+  const flat = await handleVideoBucketList(new Request("http://local/bucket"), env);
+  const flatJson = await flat.json();
+  assert.ok(flatJson.items.some((row) => row.key === "videos/flat-compat.mp4"));
+  assert.equal(flatJson.prefixes, undefined);
+});
+
+test("handleVideoBucketRegister nested mp4 and rejects invalid keys", async () => {
+  const bucket = createFakeBucket();
+  const nestedKey = "QA-TEST-folder/sub/clip.mp4";
+  await bucket.put(nestedKey, new Uint8Array(12));
+  const env = {
+    DB: await createTestDb(),
+    VIDEOS_BUCKET: bucket,
+    R2_PUBLIC_BASE_URL: "https://pub.r2.dev/bucket",
+  };
+
+  const ok = await handleVideoBucketRegister(
+    new Request("http://local/register", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ key: nestedKey, durationSec: 5 }),
+    }),
+    env,
+  );
+  assert.equal(ok.status, 201);
+
+  const notMp4 = await handleVideoBucketRegister(
+    new Request("http://local/register", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ key: "QA-TEST-folder/sub/note.txt" }),
+    }),
+    env,
+  );
+  assert.equal(notMp4.status, 400);
+
+  const dotDot = await handleVideoBucketRegister(
+    new Request("http://local/register", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ key: "evil/../x.mp4" }),
+    }),
+    env,
+  );
+  assert.equal(dotDot.status, 400);
 });
 
 test("bucket routes registered before videos detail", async () => {

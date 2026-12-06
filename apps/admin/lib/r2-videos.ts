@@ -43,6 +43,8 @@ export type R2BucketListResponse = {
   cursor: string | null;
   truncated: boolean;
   publicBaseConfigured: boolean;
+  prefixes?: string[];
+  prefix?: string;
 };
 
 export type R2UploadResult = {
@@ -98,10 +100,17 @@ export function formatR2BucketPickerLabel(item: Pick<R2BucketItem, "key" | "size
 export async function fetchR2BucketList(params?: {
   cursor?: string;
   prefix?: string;
+  delimiter?: "/";
 }): Promise<R2BucketListResponse> {
   const q = new URLSearchParams();
-  if (params?.prefix) q.set("prefix", params.prefix);
-  else q.set("prefix", "videos/");
+  if (params?.delimiter === "/") {
+    q.set("delimiter", "/");
+    if (params.prefix !== undefined) q.set("prefix", params.prefix);
+  } else if (params?.prefix) {
+    q.set("prefix", params.prefix);
+  } else {
+    q.set("prefix", "videos/");
+  }
   if (params?.cursor) q.set("cursor", params.cursor);
   return api<R2BucketListResponse>(`/admin/v1/videos/bucket?${q.toString()}`);
 }
