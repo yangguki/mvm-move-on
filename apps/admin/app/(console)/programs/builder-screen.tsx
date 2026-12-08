@@ -39,7 +39,11 @@ import {
   resolveDefaultVideoStepRepeatCount,
   resolveVideoStepDurationSec,
   resolveVideoStepTimingOnScreenChange,
-  timingPatchWhenVideoPicked,
+  parseStepSecondsInput,
+  timingPatchResetToVideoLength,
+  timingPatchWhenRepeatChanged,
+  timingPatchWhenSecondsTyped,
+  timingPatchWhenVideoChanged,
   type HtmlSkinTokenMap,
   type Program as SharedProgram,
   type ProgramItem,
@@ -77,6 +81,8 @@ type Step = {
   videoId: string | null;
   screenId: string | null;
   durationUserEdited?: boolean;
+  /** 영상 단계 시간(초)을 직접 입력함 — 저장됨(program step.durationManual). 영상/반복 변경에도 유지 */
+  durationManual?: boolean;
   groupKey: string | null;
   groupLabel: string | null;
   groupRepeat: number | null;
@@ -173,6 +179,7 @@ function fromShared(program: SharedProgram): Step[] {
           subtitle: step.text ?? null,
           seconds: step.durationSec,
           repeatCount: step.repeatCount,
+          durationManual: step.durationManual ? true : undefined,
           videoId: step.videoId ?? null,
           screenId: step.screenId ?? null,
           groupKey: item.id,
@@ -187,6 +194,7 @@ function fromShared(program: SharedProgram): Step[] {
         subtitle: item.text ?? null,
         seconds: item.durationSec,
         repeatCount: item.repeatCount,
+        durationManual: item.durationManual ? true : undefined,
         videoId: item.videoId ?? null,
         screenId: item.screenId ?? null,
         groupKey: null,
@@ -341,7 +349,9 @@ export function builderStepToShared(
       durationSec: step.seconds,
       videoDurationSec: video.durationSec,
     });
-    durationSec = computeVideoStepDurationSec(repeatCount, video.durationSec);
+    durationSec = step.durationManual
+      ? clampStepDurationSec(step.seconds)
+      : computeVideoStepDurationSec(repeatCount, video.durationSec);
   } else if (sharedType === "exercise" && step.repeatCount != null) {
     repeatCount = clampRepeatCount(step.repeatCount);
   }
@@ -356,6 +366,7 @@ export function builderStepToShared(
     screenId: step.screenId ?? undefined,
   };
   if (sharedType === "exercise" && repeatCount != null) out.repeatCount = repeatCount;
+  if (hasVideoSlot && video && video.durationSec > 0 && step.durationManual) out.durationManual = true;
   return out;
 }
 
@@ -449,6 +460,8 @@ export function BuilderScreen({
   const [selectedSkinSlug, setSelectedSkinSlug] = useState("neon-arcade");
   const [steps, setSteps] = useState<Step[]>([]);
   const [selected, setSelected] = useState(0);
+  // 단계 시간(초) 직접 입력 중인 원문 (빈 값/타이핑 중간 상태를 허용)
+  const [secondsDraft, setSecondsDraft] = useState<{ index: number; text: string } | null>(null);
   const [published, setPublished] = useState<number | null>(null);
   const [status, setStatus] = useState("draft");
   const [needsRepublish, setNeedsRepublish] = useState(false);
@@ -871,6 +884,7 @@ export function BuilderScreen({
       currentDurationSec: step.seconds,
       currentRepeatCount: step.repeatCount,
       durationUserEdited: step.durationUserEdited,
+      durationManual: step.durationManual,
       screenDefaultDurationSec: screen?.defaultDurationSec,
       hasVideoSlot,
       videoDurationSec: video?.durationSec,
@@ -894,7 +908,13 @@ export function BuilderScreen({
     const patch: Partial<Step> = {
       videoId: video.id,
       label: isHtmlSkin ? step.label : step.label || video.name || "새 운동",
-      ...timingPatchWhenVideoPicked(step.durationUserEdited, defaultVideoStepTiming(screen, video)),
+      ...timingPatchWhenVideoChanged({
+        durationManual: step.durationManual,
+        durationUserEdited: step.durationUserEdited,
+        currentRepeatCount: step.repeatCount,
+        videoDurationSec: video.durationSec,
+        defaultTiming: defaultVideoStepTiming(screen, video),
+      }),
     };
     update(stepIndex, patch);
   }
@@ -983,13 +1003,12 @@ export function BuilderScreen({
     };
   }
 
-  function patchRepeatCount(repeatCount: number, video?: VideoItem): Partial<Step> {
-    const rc = clampRepeatCount(repeatCount);
-    const patch: Partial<Step> = { repeatCount: rc, durationUserEdited: true };
-    if (video?.durationSec && video.durationSec > 0) {
-      patch.seconds = computeVideoStepDurationSec(rc, video.durationSec);
-    }
-    return patch;
+  function patchRepeatCount(repeatCount: number, video?: VideoItem, durationManual?: boolean): Partial<Step> {
+    return timingPatchWhenRepeatChanged({
+      repeatCount,
+      durationManual,
+      videoDurationSec: video?.durationSec,
+    });
   }
 
   function updateGroup(key: string, patch: { groupLabel?: string; groupRepeat?: number }) {
@@ -1294,6 +1313,69 @@ export function BuilderScreen({
           videoDurationSec: pickedVideo.durationSec,
         })
       : null;
+  function onSecondsTyped(index: number, text: string, hasVideoLen: boolean) {
+    setSecondsDraft({ index, text });
+    const parsed = parseStepSecondsInput(text);
+    if (parsed == null) return;
+    update(index, hasVideoLen ? timingPatchWhenSecondsTyped(parsed) : { seconds: parsed });
+  }
+
+  function resetSecondsToVideoLength(index: number, video: VideoItem) {
+    const step = stepsRef.current[index];
+    if (!step || !(video.durationSec > 0)) return;
+    setSecondsDraft(null);
+    update(
+      index,
+      timingPatchResetToVideoLength({
+        repeatCount: step.repeatCount,
+        durationSec: step.seconds,
+        videoDurationSec: video.durationSec,
+      }),
+    );
+  }
+
+  function renderSecondsInput(video?: VideoItem) {
+    if (!current) return null;
+    const hasVideoLen = !!video && video.durationSec > 0;
+    const value = secondsDraft?.index === selected ? secondsDraft.text : String(current.seconds);
+    return (
+      <div className="field" style={{ marginTop: 8 }}>
+        <span className="label">재생 시간(초)</span>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          <input
+            className="input"
+            type="number"
+            inputMode="numeric"
+            min={1}
+            max={3600}
+            step={1}
+            aria-label="재생 시간(초)"
+            style={{ width: 88, textAlign: "center" }}
+            value={value}
+            onChange={(event) => onSecondsTyped(selected, event.target.value, hasVideoLen)}
+            onBlur={() => setSecondsDraft(null)}
+          />
+          <span>초</span>
+          {hasVideoLen ? (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={!current.durationManual}
+              onClick={() => resetSecondsToVideoLength(selected, video!)}
+            >
+              영상 길이로 되돌리기
+            </button>
+          ) : null}
+        </div>
+        {hasVideoLen && current.durationManual ? (
+          <small>
+            직접 입력한 시간이에요. 영상({video!.durationSec}초)보다 길면 영상을 반복 재생하고, 짧으면 중간에 다음 단계로 넘어가요
+          </small>
+        ) : null}
+      </div>
+    );
+  }
+
   const sharedProgram = useMemo(() => {
     const program = toSharedProgram({
       id: programId,
@@ -2023,6 +2105,7 @@ export function BuilderScreen({
                           patch.seconds = timing.durationSec;
                           patch.repeatCount = timing.repeatCount;
                           patch.durationUserEdited = false;
+                          patch.durationManual = false;
                         }
                         update(selected, patch);
                       }}
@@ -2097,7 +2180,13 @@ export function BuilderScreen({
                             if (video) {
                               Object.assign(
                                 patch,
-                                timingPatchWhenVideoPicked(current.durationUserEdited, defaultVideoStepTiming(currentScreen, video)),
+                                timingPatchWhenVideoChanged({
+                                  durationManual: current.durationManual,
+                                  durationUserEdited: current.durationUserEdited,
+                                  currentRepeatCount: current.repeatCount,
+                                  videoDurationSec: video.durationSec,
+                                  defaultTiming: defaultVideoStepTiming(currentScreen, video),
+                                }),
                               );
                             }
                             update(selected, patch);
@@ -2193,7 +2282,7 @@ export function BuilderScreen({
                                     <button
                                       type="button"
                                       aria-label="반복 줄이기"
-                                      onClick={() => update(selected, patchRepeatCount(displayRepeatCount - 1, picked))}
+                                      onClick={() => update(selected, patchRepeatCount(displayRepeatCount - 1, picked, current.durationManual))}
                                     >
                                       <Minus className="i" aria-hidden />
                                     </button>
@@ -2207,20 +2296,23 @@ export function BuilderScreen({
                                       value={displayRepeatCount}
                                       onChange={(event) => {
                                         const raw = Number(event.target.value);
-                                        if (Number.isFinite(raw)) update(selected, patchRepeatCount(raw, picked));
+                                        if (Number.isFinite(raw)) update(selected, patchRepeatCount(raw, picked, current.durationManual));
                                       }}
                                     />
                                     <button
                                       type="button"
                                       aria-label="반복 늘리기"
-                                      onClick={() => update(selected, patchRepeatCount(displayRepeatCount + 1, picked))}
+                                      onClick={() => update(selected, patchRepeatCount(displayRepeatCount + 1, picked, current.durationManual))}
                                     >
                                       <Plus className="i" aria-hidden />
                                     </button>
                                   </div>
                                   <small>
-                                    영상 {picked.durationSec}초 × {displayRepeatCount}회 = {current.seconds}초
+                                    {current.durationManual
+                                      ? `직접 입력 ${current.seconds}초 (영상 ${picked.durationSec}초 × ${displayRepeatCount}회 = ${computeVideoStepDurationSec(displayRepeatCount, picked.durationSec)}초)`
+                                      : `영상 ${picked.durationSec}초 × ${displayRepeatCount}회 = ${current.seconds}초`}
                                   </small>
+                                  {renderSecondsInput(picked)}
                                 </div>
                               ) : (
                                 <small>영상 길이를 알 수 없어요 · 아래에서 단계 시간을 직접 입력해 주세요</small>
@@ -2310,6 +2402,7 @@ export function BuilderScreen({
                         </button>
                       ))}
                     </div>
+                    {showExerciseVideo ? renderSecondsInput(pickedVideo) : null}
                   </div>
                 ) : null}
                 {current.groupKey ? (

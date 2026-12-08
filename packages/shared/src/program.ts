@@ -66,6 +66,8 @@ export type Step = {
   durationSec: number;
   /** 영상 운동 단계: 영상 1회 길이에 대한 반복 횟수 (draft JSON) */
   repeatCount?: number;
+  /** 영상 단계 시간(durationSec)을 관리자가 직접 입력함 (draft/snapshot JSON). true면 영상 길이 × 반복으로 다시 계산하지 않음 */
+  durationManual?: boolean;
   videoId?: string;
   screenId?: string;
   label?: string;
@@ -179,6 +181,7 @@ export function resolvePlayItemDurationSec(program: Program, step: Step, video?:
     durationSec: step.durationSec,
     videoDurationSec: video?.durationSec,
     hasVideoSlot: stepUsesVideoSlot(program, step),
+    durationManual: step.durationManual,
   }).durationSec;
 }
 

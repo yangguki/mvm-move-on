@@ -5,6 +5,8 @@ export type BuilderDirtyStep = {
   subtitle: string | null;
   seconds: number;
   repeatCount?: number;
+  /** 영상 단계 시간을 직접 입력함 (저장되는 값이라 dirty 비교에 포함) */
+  durationManual?: boolean;
   videoId: string | null;
   screenId: string | null;
   groupKey: string | null;
@@ -33,6 +35,7 @@ export function normalizeBuilderDirtySteps<
       subtitle,
       seconds,
       repeatCount,
+      durationManual,
       videoId,
       screenId,
       groupKey,
@@ -44,6 +47,7 @@ export function normalizeBuilderDirtySteps<
       subtitle,
       seconds,
       repeatCount,
+      durationManual: durationManual ? true : undefined,
       videoId,
       screenId,
       groupKey,

@@ -43,6 +43,10 @@ function validateStep(raw: unknown, path: string): Step {
     }
     step.repeatCount = repeatCount;
   }
+  if (raw.durationManual != null) {
+    if (typeof raw.durationManual !== "boolean") throw new Error(`${path}.durationManual은 true/false예요`);
+    if (raw.durationManual) step.durationManual = true;
+  }
   return step;
 }
 
