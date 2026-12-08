@@ -69,6 +69,10 @@ export default function VideosPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const durationBackfillDone = useRef(new Set<string>());
+  const urlInputRef = useRef<HTMLInputElement>(null);
+  const [notice, setNotice] = useState("");
+  const [refreshing, setRefreshing] = useState(false);
+  const [r2RefreshKey, setR2RefreshKey] = useState(0);
 
   const reload = useCallback(async () => {
     const res = await api<{ items: VideoItem[] }>("/admin/v1/videos");
@@ -81,6 +85,10 @@ export default function VideosPage() {
       setError(caught instanceof ApiError ? caught.message : "영상을 불러오지 못했어요");
     });
   }, [reload]);
+
+  useEffect(() => {
+    if (showUrlForm) urlInputRef.current?.focus({ preventScroll: true });
+  }, [showUrlForm]);
 
   useEffect(() => {
     if (!cloud) return;
@@ -128,6 +136,24 @@ export default function VideosPage() {
       if (pollRef.current) clearInterval(pollRef.current);
     };
   }, [items, reload]);
+
+  /** 상단 "새로고침": 등록된 영상 목록과 R2 버킷 목록을 다시 불러오고 결과를 화면에 표시합니다. */
+  async function handleRefresh() {
+    if (refreshing) return;
+    setRefreshing(true);
+    setError("");
+    setNotice("");
+    if (cloud) setR2RefreshKey((k) => k + 1);
+    try {
+      const list = await reload();
+      const time = new Date().toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+      setNotice(`새로고침했어요 · ${time} · 등록된 영상 ${list.length}개`);
+    } catch (caught) {
+      setError(caught instanceof ApiError ? caught.message : "새로고침에 실패했어요");
+    } finally {
+      setRefreshing(false);
+    }
+  }
 
   async function uploadFile(file: File) {
     setBusy(true);
@@ -199,7 +225,9 @@ export default function VideosPage() {
       });
       setUrlForm({ name: "", url: "", durationSec: 10 });
       setShowUrlForm(false);
-      await reload();
+      const registeredName = urlForm.name.trim() || "외부 영상";
+      const list = await reload();
+      setNotice(`URL 영상을 등록했어요: ${registeredName} · 등록된 영상 ${list.length}개`);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "등록에 실패했어요");
     } finally {
@@ -277,7 +305,17 @@ export default function VideosPage() {
         <button
           type="button"
           className="btn btn-secondary btn-sm"
-          onClick={() => setShowUrlForm(!showUrlForm)}
+          onClick={() => {
+            setNotice("");
+            setShowUrlForm(!showUrlForm);
+          }}
+          aria-expanded={showUrlForm}
+          aria-controls="url-register-form"
+          style={
+            showUrlForm
+              ? { borderColor: "var(--volt-500, #3b82f6)", background: "var(--bg-subtle, #f3f4f6)" }
+              : undefined
+          }
         >
           <LinkIcon className="i i-sm" aria-hidden />
           URL 등록
@@ -285,18 +323,31 @@ export default function VideosPage() {
         <button
           type="button"
           className="btn btn-secondary btn-sm"
-          onClick={() => void reload()}
-          disabled={busy}
+          onClick={() => void handleRefresh()}
+          disabled={busy || refreshing}
         >
-          <RefreshCw className="i i-sm" aria-hidden />
-          새로고침
+          <RefreshCw
+            className="i i-sm"
+            aria-hidden
+            style={refreshing ? { animation: "spin 1s linear infinite" } : undefined}
+          />
+          {refreshing ? "새로고침 중…" : "새로고침"}
         </button>
       </div>
 
-      {cloud ? <R2VideosSection onVideosChanged={() => reload().then(() => undefined)} /> : null}
+      {notice && (
+        <p
+          style={{ color: "var(--muted, #6b7280)", marginBottom: 12, fontSize: 13 }}
+          role="status"
+          aria-live="polite"
+        >
+          {notice}
+        </p>
+      )}
 
       {showUrlForm && (
         <div
+          id="url-register-form"
           style={{
             border: "1px solid var(--border, #e5e7eb)",
             borderRadius: 8,
@@ -320,6 +371,7 @@ export default function VideosPage() {
           <div className="field" style={{ flex: 2, minWidth: 280 }}>
             <label className="label">URL</label>
             <input
+              ref={urlInputRef}
               className="input"
               placeholder="https://... (mp4 또는 YouTube)"
               value={urlForm.url}
@@ -359,6 +411,10 @@ export default function VideosPage() {
           </button>
         </div>
       )}
+
+      {cloud ? (
+        <R2VideosSection refreshKey={r2RefreshKey} onVideosChanged={() => reload().then(() => undefined)} />
+      ) : null}
 
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))", gap: 12 }}>
         {items.map((video) => {

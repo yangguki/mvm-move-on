@@ -39,9 +39,11 @@ const INITIAL_FOLDER_PREFIX = "videos/";
 
 type Props = {
   onVideosChanged: () => Promise<void>;
+  /** 상위 "새로고침" 버튼이 누를 때마다 증가시키면 현재 폴더의 버킷 목록을 다시 불러옵니다. */
+  refreshKey?: number;
 };
 
-export function R2VideosSection({ onVideosChanged }: Props) {
+export function R2VideosSection({ onVideosChanged, refreshKey = 0 }: Props) {
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [folderPrefix, setFolderPrefix] = useState(INITIAL_FOLDER_PREFIX);
@@ -95,12 +97,21 @@ export function R2VideosSection({ onVideosChanged }: Props) {
     [cursor],
   );
 
+  const lastRefreshKey = useRef(refreshKey);
+
   useEffect(() => {
     bucketDurationProbed.current = new Set();
     setCursor(null);
     void loadBucket(folderPrefix, false);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reload when folder changes
   }, [folderPrefix]);
+
+  useEffect(() => {
+    if (lastRefreshKey.current === refreshKey) return;
+    lastRefreshKey.current = refreshKey;
+    void loadBucket(folderPrefix, false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reload when parent refresh is requested
+  }, [refreshKey]);
 
   useEffect(() => {
     for (const item of bucketItems) {
