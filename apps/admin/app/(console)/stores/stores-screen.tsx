@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Ellipsis, Plus, X } from "lucide-react";
 import {
   isStoreProgramAssignable,
+  storeNameMatchesConfirmation,
   storeProgramOptionDisabled,
   storeProgramOptionLabel,
 } from "@mvn/shared";
@@ -41,7 +42,11 @@ export function StoresScreen() {
   const [editIsActive, setEditIsActive] = useState(true);
   const [programs, setPrograms] = useState<Program[]>([]);
   const [menuOpen, setMenuOpen] = useState<string | null>(null);
+  const [deleteStore, setDeleteStore] = useState<Store | null>(null);
+  const [deleteNameInput, setDeleteNameInput] = useState("");
+  const [deleteError, setDeleteError] = useState("");
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const deleteNameRef = useRef<HTMLInputElement | null>(null);
   async function load() {
     const data = await api<{ summary: { storeCount: number; tvCount: number }; items: Store[] }>("/admin/v1/stores");
     setSummary(data.summary);
@@ -67,6 +72,11 @@ export function StoresScreen() {
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
+
+  useEffect(() => {
+    if (!deleteStore) return;
+    deleteNameRef.current?.focus();
+  }, [deleteStore]);
 
   async function create(event: FormEvent) {
     event.preventDefault();
@@ -113,19 +123,32 @@ export function StoresScreen() {
     }
   }
 
-  async function handleDelete(store: Store) {
-    if (!window.confirm(`"${store.name}" 지점을 삭제하시겠습니까?`)) return;
+  function openDelete(store: Store) {
     setMenuOpen(null);
-    setError("");
+    setDeleteNameInput("");
+    setDeleteError("");
+    setDeleteStore(store);
+  }
+
+  function closeDelete() {
+    setDeleteStore(null);
+    setDeleteNameInput("");
+    setDeleteError("");
+  }
+
+  async function confirmDelete(event: FormEvent) {
+    event.preventDefault();
+    if (!deleteStore) return;
+    if (!storeNameMatchesConfirmation(deleteStore.name, deleteNameInput)) return;
+    setDeleteError("");
+    const id = deleteStore.id;
     try {
-      await api(`/admin/v1/stores/${store.id}`, { method: "DELETE" });
+      await api(`/admin/v1/stores/${id}`, { method: "DELETE" });
+      closeDelete();
       await load();
     } catch (caught) {
-      if (caught instanceof ApiError) {
-        setError(caught.message);
-      } else {
-        setError("지점을 삭제하지 못했어요");
-      }
+      // 서버가 삭제를 막은 경우(연결된 TV·지정된 프로그램 등) 모달 안에 서버 문구를 보여 준다.
+      setDeleteError(caught instanceof ApiError ? caught.message : "지점을 삭제하지 못했어요");
     }
   }
 
@@ -241,7 +264,7 @@ export function StoresScreen() {
                     <div ref={menuRef} className="dropdown-menu" style={{ position: "absolute", right: 0, top: "100%", zIndex: 50 }}>
                       <button type="button" onClick={() => openEdit(store)}>수정</button>
                       <button type="button" onClick={() => void toggleActive(store)}>{store.isActive ? "비활성화" : "활성화"}</button>
-                      <button type="button" onClick={() => void handleDelete(store)} style={{ color: "var(--err-700)" }}>삭제</button>
+                      <button type="button" onClick={() => openDelete(store)} style={{ color: "var(--err-700)" }}>삭제</button>
                     </div>
                   )}
                 </td>
@@ -306,6 +329,61 @@ export function StoresScreen() {
               <div className="modal-footer">
                 <button type="button" className="btn" onClick={() => setEditStore(null)}>취소</button>
                 <button type="submit" className="btn btn-primary">저장</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {deleteStore && (
+        <div className="modal-backdrop" onClick={closeDelete}>
+          <div className="modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-labelledby="store-delete-title">
+            <div className="modal-header">
+              <h2 id="store-delete-title">지점을 삭제할까요?</h2>
+              <button type="button" className="icon-btn" onClick={closeDelete} aria-label="닫기">
+                <X className="i" aria-hidden />
+              </button>
+            </div>
+            <form onSubmit={(event) => void confirmDelete(event)}>
+              <div className="modal-body">
+                <p>
+                  '{deleteStore.name}' 지점을 삭제하면 지점 정보만 삭제되고, 프로그램과 영상은 그대로 남아요. 연결된 TV가 있거나 프로그램이 지정돼 있으면 삭제할 수 없어요. 삭제한 뒤에는 되돌릴 수 없어요.
+                </p>
+                <div className="field" style={{ marginTop: 16 }}>
+                  <label htmlFor="store-delete-name">
+                    확인을 위해 지점 이름 '{deleteStore.name}'을 그대로 입력해 주세요.
+                  </label>
+                  <input
+                    id="store-delete-name"
+                    ref={deleteNameRef}
+                    className="input"
+                    value={deleteNameInput}
+                    onChange={(e) => setDeleteNameInput(e.target.value)}
+                    autoComplete="off"
+                    aria-invalid={deleteNameInput.length > 0 && !storeNameMatchesConfirmation(deleteStore.name, deleteNameInput)}
+                    aria-describedby={deleteNameInput.length > 0 && !storeNameMatchesConfirmation(deleteStore.name, deleteNameInput) ? "store-delete-mismatch" : undefined}
+                  />
+                  {deleteNameInput.length > 0 && !storeNameMatchesConfirmation(deleteStore.name, deleteNameInput) ? (
+                    <p id="store-delete-mismatch" className="form-error" style={{ marginTop: 8, marginBottom: 0 }}>
+                      지점 이름이 일치하지 않아요.
+                    </p>
+                  ) : null}
+                </div>
+              </div>
+              {deleteError ? (
+                <p className="form-error" role="alert" style={{ margin: "0 20px 12px" }}>
+                  {deleteError}
+                </p>
+              ) : null}
+              <div className="modal-footer">
+                <button type="button" className="btn" onClick={closeDelete}>취소</button>
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  style={{ background: "var(--err-700)" }}
+                  disabled={!storeNameMatchesConfirmation(deleteStore.name, deleteNameInput)}
+                >
+                  지점 삭제
+                </button>
               </div>
             </form>
           </div>
