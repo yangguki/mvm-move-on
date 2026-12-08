@@ -1,4 +1,4 @@
-const CACHE_NAME = "mvn-player-v1";
+const CACHE_NAME = "mvn-player-v2";
 const scopePath = new URL(self.registration.scope).pathname;
 const base = scopePath.endsWith("/") ? scopePath : `${scopePath}/`;
 const SHELL_FILES = [base, `${base}index.html`];
@@ -37,7 +37,38 @@ self.addEventListener("fetch", (event) => {
   ) {
     return;
   }
+  if (event.request.method !== "GET" || url.origin !== self.location.origin) {
+    return;
+  }
+  // 해시가 붙은 정적 번들(/assets/)은 내용이 바뀌면 파일명이 바뀌므로 캐시 우선.
+  // 그 외(index.html 등 셸)는 네트워크 우선 + 오프라인 시에만 캐시 폴백:
+  // 셸을 캐시 우선으로 두면 재배포 후 옛 index.html 이 삭제된 번들(404)을 참조해
+  // 앱 JS가 안 떠서 "코드 발급 중... ------" 에서 멈춘다.
+  if (url.pathname.includes("/assets/")) {
+    event.respondWith(
+      caches.match(event.request).then(
+        (cached) =>
+          cached ||
+          fetch(event.request).then((res) => {
+            if (res.ok) {
+              const copy = res.clone();
+              caches.open(CACHE_NAME).then((c) => c.put(event.request, copy));
+            }
+            return res;
+          })
+      )
+    );
+    return;
+  }
   event.respondWith(
-    caches.match(event.request).then((cached) => cached || fetch(event.request))
+    fetch(event.request)
+      .then((res) => {
+        if (res.ok) {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((c) => c.put(event.request, copy));
+        }
+        return res;
+      })
+      .catch(() => caches.match(event.request).then((cached) => cached || Response.error()))
   );
 });
