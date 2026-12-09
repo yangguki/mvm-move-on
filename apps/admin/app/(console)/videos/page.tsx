@@ -236,7 +236,7 @@ export default function VideosPage() {
   }
 
   async function deleteVideo(id: string) {
-    if (!window.confirm("이 영상을 삭제할까요?")) return;
+    if (!window.confirm("이 영상을 삭제할까요?\n\n목록에서만 삭제되고 R2에 올린 파일은 그대로 남아요.")) return;
     setError("");
     try {
       await api(`/admin/v1/videos/${id}`, { method: "DELETE" });

@@ -1,7 +1,8 @@
 import { validateVideoInput } from "@mvn/shared";
-import { first, parseJsonColumn, query, run } from "../db";
+import { first, query, run } from "../db";
 import type { CloudEnv } from "../env";
 import { json, nestConflict, nestError } from "../http";
+import { findProgramsUsingVideo, videoInUseMessage } from "../video-usage";
 
 import { type VideoDbRow, presentVideo } from "./video-db";
 
@@ -90,28 +91,23 @@ export async function handleVideoDelete(_request: Request, env: CloudEnv, id: st
   const current = await first<VideoDbRow>(env.DB, `SELECT * FROM videos WHERE id = ? LIMIT 1`, id);
   if (!current) return nestError("영상을 찾을 수 없어요", 404);
 
-  const programs = await query<{ draft: string }>(
+  const programs = await query<{ id: string; name: string; draft: string }>(
     env.DB,
-    `SELECT draft FROM programs WHERE published_version IS NULL`,
+    `SELECT id, name, draft FROM programs`,
   );
-  for (const prog of programs) {
-    const draft = parseJsonColumn<{ items?: Array<{ videoId?: string; steps?: Array<{ videoId?: string }> }> }>(
-      prog.draft,
-      {},
-    );
-    if (!draft?.items) continue;
-    for (const item of draft.items) {
-      if (item.videoId === id) {
-        return nestConflict({ message: "작업 중인 프로그램에서 사용 중인 영상은 삭제할 수 없어요" });
-      }
-      if (item.steps) {
-        for (const step of item.steps) {
-          if (step.videoId === id) {
-            return nestConflict({ message: "작업 중인 프로그램에서 사용 중인 영상은 삭제할 수 없어요" });
-          }
-        }
-      }
-    }
+  const published = await query<{ program_id: string; snapshot: string }>(
+    env.DB,
+    `SELECT p.id AS program_id, v.snapshot AS snapshot
+       FROM programs p
+       JOIN program_versions v ON v.program_id = p.id AND v.version = p.published_version
+      WHERE p.published_version IS NOT NULL`,
+  );
+  const usages = findProgramsUsingVideo(id, programs, published);
+  if (usages.length > 0) {
+    return nestConflict({
+      message: videoInUseMessage(usages),
+      programs: usages.map((u) => ({ id: u.programId, name: u.name })),
+    });
   }
 
   await run(env.DB, `DELETE FROM videos WHERE id = ?`, id);

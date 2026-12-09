@@ -128,18 +128,16 @@ export async function registerR2BucketVideo(
 export function uploadR2VideoMp4(
   file: File,
   options: {
-    register?: boolean;
     durationSec?: number;
     folder?: string;
     onProgress?: (percent: number) => void;
   } = {},
 ): Promise<R2UploadResult> {
-  const register = options.register !== false;
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    const q = new URLSearchParams();
-    if (register) q.set("register", "1");
-    if (register && options.durationSec != null && Number.isInteger(options.durationSec) && options.durationSec >= 1 && options.durationSec <= 3600) {
+    // 업로드한 영상은 항상 R2 저장 + 등록(DB)까지 한 번에 처리합니다.
+    const q = new URLSearchParams({ register: "1" });
+    if (options.durationSec != null && Number.isInteger(options.durationSec) && options.durationSec >= 1 && options.durationSec <= 3600) {
       q.set("durationSec", String(options.durationSec));
     }
     if (options.folder) {

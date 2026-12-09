@@ -1,19 +1,19 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight, Folder, Loader2, Upload } from "lucide-react";
+import { ChevronRight, Folder, FolderPlus, Loader2, Upload } from "lucide-react";
 import {
   buildR2FolderListRows,
+  parseR2NewFolderName,
   r2FolderBreadcrumbFromPrefix,
   r2FolderParentPrefix,
+  r2UploadSaveLocation,
   r2VideoUploadFolderBlockedReason,
 } from "@mvn/shared";
 import { ApiError } from "@/lib/api";
 import { formatVideoDuration, readMp4DurationSec } from "@/lib/mp4-duration";
 import {
   fetchR2BucketList,
-  registerR2BucketVideo,
   uploadR2VideoMp4,
   validateR2Mp4File,
   type R2BucketItem,
@@ -44,28 +44,30 @@ type Props = {
 };
 
 export function R2VideosSection({ onVideosChanged, refreshKey = 0 }: Props) {
-  const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [folderPrefix, setFolderPrefix] = useState(INITIAL_FOLDER_PREFIX);
   const [r2Error, setR2Error] = useState("");
   const [listError, setListError] = useState("");
   const [uploadBusy, setUploadBusy] = useState(false);
   const [uploadPct, setUploadPct] = useState<number | null>(null);
-  const [registerOnUpload, setRegisterOnUpload] = useState(true);
   const [rootUploadNote, setRootUploadNote] = useState("");
+  const [newFolderName, setNewFolderName] = useState("");
+  const [newFolderError, setNewFolderError] = useState("");
   const [bucketItems, setBucketItems] = useState<R2BucketItem[]>([]);
   const [prefixes, setPrefixes] = useState<string[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [truncated, setTruncated] = useState(false);
   const [publicBaseConfigured, setPublicBaseConfigured] = useState(true);
   const [bucketLoading, setBucketLoading] = useState(true);
-  const [rowBusyKey, setRowBusyKey] = useState<string | null>(null);
   const [durationNote, setDurationNote] = useState("");
   const [bucketDurations, setBucketDurations] = useState<Record<string, string>>({});
   const bucketDurationProbed = useRef(new Set<string>());
 
   const isBucketRoot = folderPrefix === "";
-  const uploadBlockedReason = isBucketRoot ? null : r2VideoUploadFolderBlockedReason(folderPrefix);
+  const saveLocation = r2UploadSaveLocation(folderPrefix);
+  const folderBlockedReason = isBucketRoot ? null : r2VideoUploadFolderBlockedReason(folderPrefix);
+  const uploadBlockedReason =
+    folderBlockedReason ?? (publicBaseConfigured ? null : "R2_PUBLIC_BASE_URL 설정이 없어 업로드한 영상을 등록할 수 없어요");
   const uploadEnabled = !uploadBusy && uploadBlockedReason == null;
 
   const loadBucket = useCallback(
@@ -158,7 +160,6 @@ export function R2VideosSection({ onVideosChanged, refreshKey = 0 }: Props) {
     try {
       const durationSec = await measureDuration(file);
       await uploadR2VideoMp4(file, {
-        register: registerOnUpload,
         durationSec,
         onProgress: setUploadPct,
         ...(isBucketRoot ? {} : { folder: folderPrefix }),
@@ -184,36 +185,16 @@ export function R2VideosSection({ onVideosChanged, refreshKey = 0 }: Props) {
     }
   }
 
-  async function handleRegister(item: R2BucketItem, durationSec?: number) {
-    setRowBusyKey(item.key);
-    setR2Error("");
-    try {
-      await registerR2BucketVideo(item.key, durationSec != null ? { durationSec } : {});
-      await onVideosChanged();
-      await loadBucket(folderPrefix, false);
-    } catch (caught) {
-      setR2Error(caught instanceof ApiError ? caught.message : "영상 등록에 실패했어요");
-    } finally {
-      setRowBusyKey(null);
-    }
-  }
-
-  async function handleAssignToStep(item: R2BucketItem, durationSec?: number) {
-    setRowBusyKey(item.key);
-    setR2Error("");
-    try {
-      if (!item.registeredVideoId) {
-        await registerR2BucketVideo(item.key, durationSec != null ? { durationSec } : {});
-        await onVideosChanged();
-        await loadBucket(folderPrefix, false);
-      }
-    } catch (caught) {
-      setR2Error(caught instanceof ApiError ? caught.message : "영상 등록에 실패했어요");
-      setRowBusyKey(null);
+  function handleCreateFolder() {
+    const parsed = parseR2NewFolderName(newFolderName, folderPrefix);
+    if (!parsed.ok) {
+      setNewFolderError(parsed.message);
       return;
     }
-    setRowBusyKey(null);
-    router.push("/programs");
+    setNewFolderError("");
+    setNewFolderName("");
+    setRootUploadNote("");
+    setFolderPrefix(parsed.prefix);
   }
 
   const sectionStyle = {
@@ -229,27 +210,12 @@ export function R2VideosSection({ onVideosChanged, refreshKey = 0 }: Props) {
       <section style={sectionStyle}>
         <h2 style={{ margin: "0 0 8px", fontSize: 16, fontWeight: 700 }}>R2 업로드</h2>
         <p style={{ margin: "0 0 12px", fontSize: 13, color: "var(--muted, #6b7280)" }}>
-          MP4를 R2 버킷에 직접 올립니다. 최대 95MB.
+          MP4를 R2 버킷에 올리면 바로 아래 등록된 영상 목록에도 추가됩니다. 최대 95MB.
           {isBucketRoot ? " (현재 버킷 루트 — 파일은 videos/ 아래에 저장됩니다.)" : null}
         </p>
-        <label
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 8,
-            marginBottom: 10,
-            fontSize: 14,
-            cursor: uploadBusy ? "wait" : uploadEnabled ? "pointer" : "not-allowed",
-          }}
-        >
-          <input
-            type="checkbox"
-            checked={registerOnUpload}
-            disabled={uploadBusy}
-            onChange={(e) => setRegisterOnUpload(e.target.checked)}
-          />
-          업로드 후 바로 영상으로 등록
-        </label>
+        <p style={{ margin: "0 0 10px", fontSize: 14, fontWeight: 600 }} data-testid="r2-save-location">
+          저장 위치: {saveLocation}
+        </p>
         <div
           style={{
             border: "2px dashed var(--border, #e5e7eb)",
@@ -283,8 +249,51 @@ export function R2VideosSection({ onVideosChanged, refreshKey = 0 }: Props) {
             }}
           />
         </div>
-        {!isBucketRoot && uploadBlockedReason ? (
+        {uploadBlockedReason ? (
           <p style={{ margin: "8px 0 0", fontSize: 12, color: "var(--muted, #6b7280)" }}>{uploadBlockedReason}</p>
+        ) : null}
+        <div style={{ marginTop: 12, display: "flex", gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
+          <div className="field" style={{ minWidth: 200, flex: "0 1 280px" }}>
+            <label className="label" htmlFor="r2-new-folder-name">
+              새 폴더 이름
+            </label>
+            <input
+              id="r2-new-folder-name"
+              className="input"
+              placeholder="예: 하체"
+              value={newFolderName}
+              maxLength={60}
+              disabled={uploadBusy}
+              onChange={(e) => {
+                setNewFolderName(e.target.value);
+                setNewFolderError("");
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  handleCreateFolder();
+                }
+              }}
+            />
+          </div>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            disabled={uploadBusy || !newFolderName.trim()}
+            onClick={handleCreateFolder}
+          >
+            <FolderPlus className="i i-sm" aria-hidden />
+            새 폴더 만들기
+          </button>
+        </div>
+        <p style={{ margin: "6px 0 0", fontSize: 12, color: "var(--muted, #6b7280)" }}>
+          R2에는 빈 폴더가 없어서, 이름을 정하면 저장 위치만 바뀌고 파일을 올리는 순간 폴더가 만들어져요.
+          현재 열린 폴더 아래(videos/ 안)에 만들어지며, 파일을 올리지 않고 다른 폴더로 이동하면 사라져요.
+        </p>
+        {newFolderError ? (
+          <p style={{ color: "var(--danger, #b91c1c)", margin: "6px 0 0", fontSize: 13 }} role="alert">
+            {newFolderError}
+          </p>
         ) : null}
         {rootUploadNote ? (
           <p style={{ margin: "8px 0 0", fontSize: 12, color: "var(--muted, #6b7280)" }}>{rootUploadNote}</p>
@@ -385,7 +394,6 @@ export function R2VideosSection({ onVideosChanged, refreshKey = 0 }: Props) {
                   <th>길이</th>
                   <th>업로드 시각</th>
                   <th>상태</th>
-                  <th style={{ width: 280 }}>동작</th>
                 </tr>
               </thead>
               <tbody>
@@ -393,7 +401,7 @@ export function R2VideosSection({ onVideosChanged, refreshKey = 0 }: Props) {
                   if (row.kind === "folder") {
                     return (
                       <tr key={row.prefix}>
-                        <td colSpan={6}>
+                        <td colSpan={5}>
                           <button
                             type="button"
                             className="btn btn-ghost"
@@ -410,7 +418,6 @@ export function R2VideosSection({ onVideosChanged, refreshKey = 0 }: Props) {
                   const item = bucketItems.find((x) => x.key === row.key);
                   if (!item) return null;
                   const registered = Boolean(item.registeredVideoId);
-                  const busy = rowBusyKey === item.key;
                   const isMp4 = row.isMp4;
                   return (
                     <tr key={row.key} style={{ opacity: isMp4 ? 1 : 0.45 }}>
@@ -427,46 +434,6 @@ export function R2VideosSection({ onVideosChanged, refreshKey = 0 }: Props) {
                       <td>{item.url && isMp4 ? (bucketDurations[item.key] ?? "-") : "-"}</td>
                       <td>{formatLocalTime(item.uploaded)}</td>
                       <td>{isMp4 ? (registered ? "등록됨" : "미등록") : "-"}</td>
-                      <td>
-                        {isMp4 ? (
-                          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                            <button
-                              type="button"
-                              className="btn btn-secondary btn-sm"
-                              disabled={busy || registered || !publicBaseConfigured}
-                              title={!publicBaseConfigured ? "R2_PUBLIC_BASE_URL 설정 필요" : undefined}
-                              onClick={() => {
-                                void (async () => {
-                                  const durationSec = item.url ? await measureDuration(item.url) : undefined;
-                                  await handleRegister(item, durationSec);
-                                })();
-                              }}
-                            >
-                              영상으로 등록
-                            </button>
-                            {!publicBaseConfigured && !registered ? (
-                              <span style={{ fontSize: 11, color: "var(--muted, #6b7280)", alignSelf: "center" }}>
-                                R2_PUBLIC_BASE_URL 설정 필요
-                              </span>
-                            ) : null}
-                            <button
-                              type="button"
-                              className="btn btn-secondary btn-sm"
-                              disabled={busy || (!registered && !publicBaseConfigured)}
-                              onClick={() => {
-                                void (async () => {
-                                  const durationSec = item.url ? await measureDuration(item.url) : undefined;
-                                  await handleAssignToStep(item, durationSec);
-                                })();
-                              }}
-                            >
-                              {busy ? "처리 중…" : "프로그램 단계에 지정"}
-                            </button>
-                          </div>
-                        ) : (
-                          <span style={{ fontSize: 12, color: "var(--muted, #6b7280)" }}>MP4만 등록할 수 있어요</span>
-                        )}
-                      </td>
                     </tr>
                   );
                 })}

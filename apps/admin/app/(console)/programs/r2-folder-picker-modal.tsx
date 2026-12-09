@@ -148,7 +148,6 @@ export function R2FolderPickerModal({
       }
       const uploaded = await uploadR2VideoMp4(file, {
         folder: folderPrefix,
-        register: true,
         durationSec,
         onProgress: setUploadPct,
       });
