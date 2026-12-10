@@ -1,3 +1,4 @@
+import { sanitizeVideoKeyStem } from "@mvn/shared/video-name";
 /** Pages/Workers request body limit is 100MB on Free/Pro; stay slightly under. */
 export const MAX_UPLOAD_BYTES = 95 * 1024 * 1024;
 
@@ -50,36 +51,8 @@ export function sanitizeVideoKey(
         ].join("")
       : String(now);
 
-  let base = fileName.trim();
-  try {
-    base = decodeURIComponent(base);
-  } catch {
-    /* keep raw */
-  }
-  base = base.replace(/\\/g, "/");
-  const leaf = base.includes("/") ? base.slice(base.lastIndexOf("/") + 1) : base;
-  let stem = leaf.replace(/\.mp4$/i, "");
-
-  const hadQaPrefix = /^qa-test-/i.test(stem);
-  if (hadQaPrefix) {
-    stem = `qa-test-${stem.replace(/^qa-test-/i, "")}`;
-  }
-
-  let sanitized = stem.toLowerCase();
-  sanitized = sanitized.replace(/[^a-z0-9-_]+/g, "-");
-  sanitized = sanitized.replace(/-+/g, "-").replace(/^-|-$/g, "");
-  if (!sanitized) sanitized = "video";
-
-  const maxStem = 80;
-  if (sanitized.length > maxStem) {
-    if (sanitized.startsWith("qa-test-")) {
-      const rest = sanitized.slice("qa-test-".length);
-      const keep = Math.max(maxStem - "qa-test-".length, 1);
-      sanitized = `qa-test-${rest.slice(0, keep)}`.replace(/-+$/g, "") || "qa-test-video";
-    } else {
-      sanitized = sanitized.slice(0, maxStem).replace(/-+$/g, "") || "video";
-    }
-  }
+  // 유니코드 문자·숫자는 유지하고 위험한 문자만 "-"로 바꿉니다 (packages/shared).
+  const sanitized = sanitizeVideoKeyStem(fileName);
 
   const prefix = folderPrefix.endsWith("/") ? folderPrefix : `${folderPrefix}/`;
   return `${prefix}${ts}-${sanitized}.mp4`;

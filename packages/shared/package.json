@@ -22,6 +22,12 @@
       "import": "./src/r2-upload-folder.ts",
       "require": "./dist/r2-upload-folder.js",
       "default": "./dist/r2-upload-folder.js"
+    },
+    "./video-name": {
+      "types": "./src/video-name.ts",
+      "import": "./src/video-name.ts",
+      "require": "./dist/video-name.js",
+      "default": "./dist/video-name.js"
     }
   },
   "scripts": {

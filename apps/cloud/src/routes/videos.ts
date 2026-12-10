@@ -1,4 +1,5 @@
 import { validateVideoInput } from "@mvn/shared";
+import { validateVideoName } from "@mvn/shared/video-name";
 import { first, query, run } from "../db";
 import type { CloudEnv } from "../env";
 import { json, nestConflict, nestError } from "../http";
@@ -63,6 +64,12 @@ export async function handleVideoUpdate(request: Request, env: CloudEnv, id: str
     body = await request.json();
   } catch {
     body = {};
+  }
+  // 이름 변경 등 수정 요청: 이름은 공용 검증기(빈 값·공백·100자 초과·제어 문자 거부)를 거칩니다.
+  if (typeof body === "object" && body && "name" in body) {
+    const checked = validateVideoName((body as { name: unknown }).name);
+    if (!checked.ok) return nestError(checked.message, 400);
+    body = { ...(body as Record<string, unknown>), name: checked.name };
   }
   let input;
   try {

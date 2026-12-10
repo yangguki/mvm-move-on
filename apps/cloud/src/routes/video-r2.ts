@@ -1,4 +1,5 @@
 import { parseR2VideoUploadFolder } from "@mvn/shared/r2-upload-folder";
+import { videoDisplayNameFromFileName } from "@mvn/shared/video-name";
 import { validateVideoInput } from "@mvn/shared/validate";
 import { first, query, run } from "../db";
 import type { CloudEnv } from "../env";
@@ -145,7 +146,11 @@ export async function handleVideoUpload(request: Request, env: CloudEnv): Promis
       const durationSec = parseOptionalUploadDurationSec(url.searchParams.get("durationSec"));
       const overrides: { durationSec?: number } = {};
       if (durationSec != null) overrides.durationSec = durationSec;
-      const row = await insertRegisteredR2Video(env, key, contentLength, overrides);
+      // 등록 이름은 원본 파일명(확장자 제외, 한글 유지)을 사용합니다.
+      const row = await insertRegisteredR2Video(env, key, contentLength, {
+        ...overrides,
+        name: videoDisplayNameFromFileName(fileName),
+      });
       payload.video = presentVideo(row);
     } catch (error) {
       return nestError(error instanceof Error ? error.message : "영상 등록에 실패했어요", 400);

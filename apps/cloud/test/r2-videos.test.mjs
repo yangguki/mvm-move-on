@@ -158,8 +158,12 @@ async function createTestDb() {
 test("sanitizeVideoKey and publicUrlForKey helpers", () => {
   const fixed = new Date("2026-01-02T03:04:05Z");
   const key = sanitizeVideoKey("QA-TEST-My Clip!!.mp4", fixed);
-  assert.match(key, /^videos\/20260102030405-qa-test-my-clip\.mp4$/);
+  // 대소문자는 유지하고, 키의 파일명 부분은 ASCII만 사용합니다.
+  assert.match(key, /^videos\/20260102030405-QA-TEST-My-Clip\.mp4$/);
   assert.equal(sanitizeVideoKey("weird@@@name.mp4", 999), "videos/999-weird-name.mp4");
+  assert.equal(sanitizeVideoKey("스쿼트 영상.mp4", 999), "videos/999-video.mp4");
+  assert.equal(sanitizeVideoKey("Squat 스쿼트 v2.mp4", 999), "videos/999-Squat-v2.mp4");
+  assert.equal(sanitizeVideoKey("스쿼트 영상.mp4", 999, "videos/하체/"), "videos/하체/999-video.mp4");
   assert.equal(defaultDisplayNameFromKey("videos/12345-qa-test-foo.mp4"), "qa-test-foo");
   assert.equal(publicUrlForKey("https://cdn.example.com", "videos/a b.mp4"), "https://cdn.example.com/videos/a%20b.mp4");
   assert.equal(publicUrlForKey("", "videos/x.mp4"), null);

@@ -13,3 +13,4 @@ export * from "./r2-bucket-picker";
 export * from "./r2-folder-nav";
 export * from "./r2-upload-folder";
 export * from "./player-play-step-nav";
+export * from "./video-name";

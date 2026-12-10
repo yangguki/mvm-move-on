@@ -8,6 +8,7 @@ import {
   Link as LinkIcon,
   Loader2,
   Play,
+  Pencil,
   Plus,
   RefreshCw,
   Trash2,
@@ -15,6 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { api, ApiError, apiUrl } from "@/lib/api";
+import { VIDEO_NAME_MAX_LEN, validateVideoName } from "@mvn/shared";
 import { isCloudDataMode } from "@/lib/data-mode";
 import { readMp4DurationSec } from "@/lib/mp4-duration";
 import { fetchYouTubeDurationSec } from "@/lib/youtube-duration";
@@ -73,6 +75,10 @@ export default function VideosPage() {
   const [notice, setNotice] = useState("");
   const [refreshing, setRefreshing] = useState(false);
   const [r2RefreshKey, setR2RefreshKey] = useState(0);
+  const [renameTarget, setRenameTarget] = useState<VideoItem | null>(null);
+  const [renameValue, setRenameValue] = useState("");
+  const [renameError, setRenameError] = useState("");
+  const [renameBusy, setRenameBusy] = useState(false);
 
   const reload = useCallback(async () => {
     const res = await api<{ items: VideoItem[] }>("/admin/v1/videos");
@@ -232,6 +238,38 @@ export default function VideosPage() {
       setError(caught instanceof Error ? caught.message : "등록에 실패했어요");
     } finally {
       setBusy(false);
+    }
+  }
+
+  function openRename(video: VideoItem) {
+    setRenameTarget(video);
+    setRenameValue(video.name);
+    setRenameError("");
+    setError("");
+  }
+
+  /** 이름만 변경합니다(PATCH에 name만 보냄). R2 키와 URL은 그대로입니다. */
+  async function submitRename() {
+    if (!renameTarget || renameBusy) return;
+    const checked = validateVideoName(renameValue);
+    if (!checked.ok) {
+      setRenameError(checked.message);
+      return;
+    }
+    setRenameBusy(true);
+    setRenameError("");
+    try {
+      await api(`/admin/v1/videos/${renameTarget.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ name: checked.name }),
+      });
+      setRenameTarget(null);
+      const list = await reload();
+      setNotice(`이름을 변경했어요: ${checked.name} · 등록된 영상 ${list.length}개`);
+    } catch (caught) {
+      setRenameError(caught instanceof ApiError ? caught.message : "이름 변경에 실패했어요");
+    } finally {
+      setRenameBusy(false);
     }
   }
 
@@ -510,6 +548,15 @@ export default function VideosPage() {
                     type="button"
                     className="btn btn-secondary btn-sm"
                     style={{ flex: 1 }}
+                    onClick={() => openRename(video)}
+                  >
+                    <Pencil className="i i-sm" aria-hidden />
+                    이름 변경
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    style={{ flex: 1 }}
                     onClick={() => void deleteVideo(video.id)}
                   >
                     <Trash2 className="i i-sm" aria-hidden />
@@ -524,6 +571,75 @@ export default function VideosPage() {
           <p style={{ color: "var(--muted, #6b7280)", padding: 20 }}>등록된 영상이 없어요.</p>
         )}
       </div>
+
+      {renameTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="video-rename-title"
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(0,0,0,0.5)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 1000,
+            padding: 16,
+          }}
+          onClick={() => !renameBusy && setRenameTarget(null)}
+        >
+          <form
+            style={{ background: "#fff", borderRadius: 8, padding: 18, width: "min(92vw, 420px)" }}
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={(e) => {
+              e.preventDefault();
+              void submitRename();
+            }}
+          >
+            <h2 id="video-rename-title" style={{ margin: "0 0 12px", fontSize: 16, fontWeight: 700 }}>
+              영상 이름 변경
+            </h2>
+            <div className="field">
+              <label className="label" htmlFor="video-rename-input">
+                새 이름
+              </label>
+              <input
+                id="video-rename-input"
+                className="input"
+                autoFocus
+                value={renameValue}
+                disabled={renameBusy}
+                onChange={(e) => {
+                  setRenameValue(e.target.value);
+                  setRenameError("");
+                }}
+              />
+            </div>
+            <p style={{ margin: "6px 0 0", fontSize: 12, color: "var(--muted, #6b7280)" }}>
+              이름만 바뀌고 영상 파일과 주소는 그대로예요. 최대 {VIDEO_NAME_MAX_LEN}자.
+            </p>
+            {renameError ? (
+              <p style={{ color: "var(--danger, #b91c1c)", margin: "8px 0 0", fontSize: 13 }} role="alert">
+                {renameError}
+              </p>
+            ) : null}
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 14 }}>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={renameBusy}
+                onClick={() => setRenameTarget(null)}
+              >
+                취소
+              </button>
+              <button type="submit" className="btn btn-primary btn-sm" disabled={renameBusy}>
+                {renameBusy ? "저장 중…" : "저장"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {preview && (
         <div
