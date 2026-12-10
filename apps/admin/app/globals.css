@@ -195,7 +195,7 @@ button, input, select, textarea { font: inherit; color: inherit; letter-spacing:
   .app:not(.rail) .content { padding: 16px 16px 96px; }
 }
 
-.dropdown-menu { min-width: 120px; padding: 4px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); box-shadow: var(--shadow-lg); }
+.dropdown-menu { display: flex; flex-direction: column; min-width: 120px; padding: 4px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); box-shadow: var(--shadow-lg); }
 .dropdown-menu button { width: 100%; padding: 8px 12px; text-align: left; font-size: 14px; border-radius: 4px; background: transparent; border: 0; cursor: pointer; }
 .dropdown-menu button:hover { background: var(--gray-50); }
 
