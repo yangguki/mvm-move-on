@@ -6,25 +6,20 @@ import {
 } from "@mvn/shared";
 import { first, query, run, stringifyJsonColumn } from "../db";
 import type { CloudEnv } from "../env";
-import { json, nestConflict, nestError } from "../http";
+import { json, nestError } from "../http";
 import {
   buildProgramUsageMap,
   findSkinByIdOrSlug,
-  findSkinUsage,
   presentSkinRow,
+  handleSkinDeleteWithDb,
+  countBuiltinSkins,
+  deviceCount,
+  screenCount,
+  skinDeleteBlockReason,
   previewFromScreen,
   type ScreenRow,
 } from "../skins-helpers";
 
-async function deviceCount(db: D1Database, skinId: string): Promise<number> {
-  const row = await first<{ n: number }>(db, `SELECT COUNT(*) AS n FROM devices WHERE skin_id = ?`, skinId);
-  return Number(row?.n ?? 0);
-}
-
-async function screenCount(db: D1Database, skinId: string): Promise<number> {
-  const row = await first<{ n: number }>(db, `SELECT COUNT(*) AS n FROM skin_screens WHERE skin_id = ?`, skinId);
-  return Number(row?.n ?? 0);
-}
 
 export async function handleSkinsList(_request: Request, env: CloudEnv): Promise<Response> {
   const db = env.DB;
@@ -62,6 +57,7 @@ export async function handleSkinsList(_request: Request, env: CloudEnv): Promise
   );
   const screenCountMap = new Map(screenCounts.map((r) => [r.skin_id, Number(r.n)]));
   const programUsage = await buildProgramUsageMap(db);
+  const builtinCount = rows.filter((row) => row.is_builtin).length;
 
   const items = rows.map((row) => {
     const programs = programUsage.get(row.slug) ?? [];
@@ -77,6 +73,12 @@ export async function handleSkinsList(_request: Request, env: CloudEnv): Promise
       usedInPrograms: programs,
       programCount: programs.length,
       previewScreen,
+      deleteBlockedReason: skinDeleteBlockReason({
+        isBuiltin: !!row.is_builtin,
+        builtinCount,
+        programCount: programs.length,
+        deviceCount: deviceCountMap.get(row.id) ?? 0,
+      }),
     };
   });
   return json({ items });
@@ -93,6 +95,12 @@ export async function handleSkinDetail(_request: Request, env: CloudEnv, id: str
       screen_count: await screenCount(env.DB, row.id),
     }),
     usedInPrograms: programUsage.get(row.slug) ?? [],
+    deleteBlockedReason: skinDeleteBlockReason({
+      isBuiltin: !!row.is_builtin,
+      builtinCount: await countBuiltinSkins(env.DB),
+      programCount: (programUsage.get(row.slug) ?? []).length,
+      deviceCount: await deviceCount(env.DB, row.id),
+    }),
   });
 }
 
@@ -201,21 +209,6 @@ export async function handleSkinUpdate(request: Request, env: CloudEnv, id: stri
   return json(presentSkinRow({ ...row, device_count: await deviceCount(env.DB, row.id) }));
 }
 
-export async function handleSkinDelete(_request: Request, env: CloudEnv, id: string): Promise<Response> {
-  const current = await findSkinByIdOrSlug(env.DB, id);
-  if (!current) return nestError("스킨을 찾을 수 없어요", 404);
-  if (current.is_builtin) {
-    return nestConflict({ message: "기본 스킨은 삭제할 수 없어요" });
-  }
-  const usedIn = await findSkinUsage(env.DB, current.slug);
-  const devices = await deviceCount(env.DB, current.id);
-  if (usedIn.length > 0 || devices > 0) {
-    return nestConflict({
-      message: "사용 중인 스킨은 삭제할 수 없어요",
-      programs: usedIn,
-      deviceCount: devices,
-    });
-  }
-  await run(env.DB, `DELETE FROM skins WHERE id = ?`, current.id);
-  return json({ ok: true });
+export async function handleSkinDelete(request: Request, env: CloudEnv, id: string): Promise<Response> {
+  return handleSkinDeleteWithDb(request, env, id);
 }

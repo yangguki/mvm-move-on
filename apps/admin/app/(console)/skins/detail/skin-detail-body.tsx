@@ -8,6 +8,7 @@ import { ApiError, api } from "@/lib/api";
 import { skinScreenEditPath, skinScreenNewPath } from "@/lib/admin-paths";
 import { SkinCardThumbnail, type SkinPreviewScreen } from "../skin-card-thumbnail";
 import { SkinScreenCardActions } from "./skin-screen-card-actions";
+import { SkinDeleteDialog, type SkinDeleteBlockReason } from "@/components/skin-delete-dialog";
 
 const NAME_MAX = 60;
 
@@ -17,13 +18,12 @@ type SkinDetail = {
   tone: string;
   kind: string;
   isBuiltin?: boolean;
+  screenCount?: number;
+  storeCount?: number;
+  usedInPrograms?: string[];
+  deleteBlockedReason?: SkinDeleteBlockReason | null;
 };
 
-type ConflictBody = {
-  message?: string;
-  programs?: string[];
-  deviceCount?: number;
-};
 
 type SkinScreen = {
   id: string;
@@ -67,9 +67,8 @@ export function SkinDetailBody({ id }: { id: string }) {
   const [screensError, setScreensError] = useState("");
   const [screenActionErrors, setScreenActionErrors] = useState<Record<string, string>>({});
   const [saveError, setSaveError] = useState("");
-  const [skinDeleteError, setSkinDeleteError] = useState("");
+  const [skinDeleteOpen, setSkinDeleteOpen] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [deletingSkin, setDeletingSkin] = useState(false);
 
   const loadScreens = useCallback(async (skinId: string, kind: string) => {
     if (kind !== "html") {
@@ -133,29 +132,6 @@ export function SkinDetailBody({ id }: { id: string }) {
     }
   }
 
-  async function deleteSkin() {
-    if (!skin) return;
-    if (!window.confirm(`"${skin.name}" 스킨을 삭제할까요?`)) return;
-    setSkinDeleteError("");
-    setDeletingSkin(true);
-    try {
-      await api(`/admin/v1/skins/${skin.id}`, { method: "DELETE" });
-      router.push("/skins");
-    } catch (caught) {
-      if (caught instanceof ApiError && caught.status === 409) {
-        const body = caught.data as ConflictBody | undefined;
-        const parts = [caught.message];
-        if (body?.programs?.length) parts.push(`프로그램: ${body.programs.join(", ")}`);
-        if (body?.deviceCount != null && body.deviceCount > 0) parts.push(`TV ${body.deviceCount}대`);
-        setSkinDeleteError(parts.join(" · "));
-      } else {
-        setSkinDeleteError(caught instanceof ApiError ? caught.message : "스킨을 삭제하지 못했어요");
-      }
-    } finally {
-      setDeletingSkin(false);
-    }
-  }
-
   function setScreenActionError(screenId: string, message: string) {
     setScreenActionErrors((prev) => {
       if (!message) {
@@ -201,21 +177,18 @@ export function SkinDetailBody({ id }: { id: string }) {
               <button type="submit" className="btn btn-primary" disabled={saving || !nameDirty}>
                 {saving ? "저장 중…" : "저장"}
               </button>
-              {!skin.isBuiltin ? (
-                <button
-                  type="button"
-                  className="btn btn-danger"
-                  disabled={deletingSkin || saving}
-                  data-testid="skin-delete"
-                  aria-label="스킨 삭제"
-                  onClick={() => void deleteSkin()}
-                >
-                  <Trash2 className="i" aria-hidden />
-                  스킨 삭제
-                </button>
-              ) : null}
+              <button
+                type="button"
+                className="btn btn-danger"
+                disabled={saving}
+                data-testid="skin-delete"
+                aria-label="스킨 삭제"
+                onClick={() => setSkinDeleteOpen(true)}
+              >
+                <Trash2 className="i" aria-hidden />
+                스킨 삭제
+              </button>
             </div>
-            {skinDeleteError ? <p className="form-error">{skinDeleteError}</p> : null}
           </form>
         </div>
       </article>
@@ -278,6 +251,20 @@ export function SkinDetailBody({ id }: { id: string }) {
           </div>
         )}
       </div>
-    </div>
+      {skinDeleteOpen ? (
+        <SkinDeleteDialog
+          skin={{
+            id: skin.id,
+            name: skin.name,
+            screenCount: skin.screenCount,
+            deleteBlockedReason: skin.deleteBlockedReason,
+            usedInPrograms: skin.usedInPrograms,
+            deviceCount: skin.storeCount,
+          }}
+          onClose={() => setSkinDeleteOpen(false)}
+          onDeleted={() => router.push("/skins")}
+        />
+      ) : null}
+</div>
   );
 }

@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { skinDetailPath } from "@/lib/admin-paths";
 import { api, ApiError } from "@/lib/api";
-import { Plus } from "lucide-react";
+import { Ellipsis, Plus } from "lucide-react";
+import { SkinDeleteDialog, type SkinDeleteBlockReason } from "@/components/skin-delete-dialog";
 import { SkinCardThumbnail, type SkinPreviewScreen } from "./skin-card-thumbnail";
 
 type SkinItem = {
@@ -18,6 +19,9 @@ type SkinItem = {
   programCount?: number;
   usedInPrograms: string[];
   previewScreen: SkinPreviewScreen | null;
+  isBuiltin?: boolean;
+  storeCount?: number;
+  deleteBlockedReason?: SkinDeleteBlockReason | null;
 };
 
 export function SkinsView() {
@@ -25,8 +29,7 @@ export function SkinsView() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-  void (async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     setError("");
     try {
@@ -42,7 +45,24 @@ export function SkinsView() {
     } finally {
       setLoading(false);
     }
-  })();
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const [menuOpen, setMenuOpen] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<SkinItem | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    function handleClickOutside(event: MouseEvent) {
+      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
+        setMenuOpen(null);
+      }
+    }
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
   return (
@@ -64,14 +84,19 @@ export function SkinsView() {
       {!loading && skins.length === 0 ? <p className="subtle">등록된 스킨이 없어요.</p> : null}
       <div className="tpl-grid">
         {skins.map((skin) => (
-          <Link
+          <div
             key={skin.id}
-            href={skinDetailPath(skin.id)}
             className="tpl"
             style={{
+              opacity: skin.isActive ? 1 : 0.62,
+            }}
+          >
+          <Link
+            href={skinDetailPath(skin.id)}
+            style={{
+              display: "block",
               textDecoration: "none",
               color: "inherit",
-              opacity: skin.isActive ? 1 : 0.62,
             }}
           >
             <SkinCardThumbnail
@@ -86,8 +111,63 @@ export function SkinsView() {
               {!skin.isActive ? " · 비활성" : ""}
             </small>
           </Link>
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label={`${skin.name} 더보기`}
+            aria-haspopup="menu"
+            data-testid="skin-card-menu-button"
+            style={{ position: "absolute", top: 10, right: 10, background: "var(--surface)", border: "1px solid var(--border)" }}
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              setMenuOpen(menuOpen === skin.id ? null : skin.id);
+            }}
+          >
+            <Ellipsis className="i" aria-hidden />
+          </button>
+          {menuOpen === skin.id ? (
+            <div
+              ref={menuRef}
+              className="dropdown-menu"
+              role="menu"
+              data-testid="skin-card-menu"
+              style={{ position: "absolute", right: 10, top: 46, zIndex: 50 }}
+            >
+              <button
+                type="button"
+                role="menuitem"
+                style={{ color: "var(--err-700)" }}
+                data-testid="skin-card-menu-delete"
+                onClick={() => {
+                  setMenuOpen(null);
+                  setDeleteTarget(skin);
+                }}
+              >
+                삭제
+              </button>
+            </div>
+          ) : null}
+          </div>
         ))}
       </div>
+      {deleteTarget ? (
+        <SkinDeleteDialog
+          skin={{
+            id: deleteTarget.id,
+            name: deleteTarget.name,
+            screenCount: deleteTarget.screenCount,
+            deleteBlockedReason: deleteTarget.deleteBlockedReason,
+            usedInPrograms: deleteTarget.usedInPrograms,
+            deviceCount: deleteTarget.storeCount,
+          }}
+          onClose={() => setDeleteTarget(null)}
+          onDeleted={() => {
+            setDeleteTarget(null);
+            void load();
+          }}
+        />
+      ) : null}
     </>
   );
 }
