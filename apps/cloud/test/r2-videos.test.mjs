@@ -120,8 +120,9 @@ function sqlRows(db, querySql, params = []) {
 async function createTestDb() {
   const SQL = await initSqlJs();
   const db = new SQL.Database();
-  const initSql = fs.readFileSync(path.join(__dirname, "../d1/migrations/0001_init.sql"), "utf8");
-  db.run(initSql);
+  for (const f of ["0001_init.sql", "0002_device_last_seen.sql", "0003_video_folders.sql"]) {
+    db.run(fs.readFileSync(path.join(__dirname, "../d1/migrations", f), "utf8"));
+  }
   return {
     prepare(sql) {
       let params = [];

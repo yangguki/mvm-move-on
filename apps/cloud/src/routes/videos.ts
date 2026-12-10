@@ -1,10 +1,11 @@
-import { validateVideoInput } from "@mvn/shared";
+import { validateVideoInput } from "@mvn/shared/validate";
 import { validateVideoName } from "@mvn/shared/video-name";
 import { first, query, run } from "../db";
 import type { CloudEnv } from "../env";
 import { json, nestConflict, nestError } from "../http";
 import { findProgramsUsingVideo, videoInUseMessage } from "../video-usage";
 
+import { resolveTargetFolder } from "./folders";
 import { type VideoDbRow, presentVideo } from "./video-db";
 
 export type { VideoDbRow } from "./video-db";
@@ -34,12 +35,16 @@ export async function handleVideoCreate(request: Request, env: CloudEnv): Promis
   } catch (error) {
     return nestError(error instanceof Error ? error.message : "영상 정보가 올바르지 않아요", 400);
   }
+  const target = await resolveTargetFolder(env, (body as { folderId?: unknown } | null)?.folderId);
+  if (!target.ok) return nestError(target.message, 404);
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
   await run(
     env.DB,
-    `INSERT INTO videos (id, name, url, duration_sec, thumbnail_url, width, height, status, source_type, error, size_bytes, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 'ready', 'url', NULL, NULL, ?, ?)`,
+    `INSERT INTO videos (id, name, url, duration_sec, thumbnail_url, width, height, status, source_type, error, size_bytes, folder_id, created_at, updated_at)
+     SELECT ?, ?, ?, ?, ?, ?, ?, 'ready', 'url', NULL, NULL,
+            CASE WHEN ? IS NOT NULL AND NOT EXISTS (SELECT 1 FROM folders WHERE id = ?) THEN NULL ELSE ? END,
+            ?, ?`,
     id,
     input.name,
     input.url,
@@ -47,6 +52,9 @@ export async function handleVideoCreate(request: Request, env: CloudEnv): Promis
     input.thumbnailUrl,
     input.width,
     input.height,
+    target.folder?.id ?? null,
+    target.folder?.id ?? null,
+    target.folder?.id ?? null,
     now,
     now,
   );
@@ -72,8 +80,17 @@ export async function handleVideoUpdate(request: Request, env: CloudEnv, id: str
     body = { ...(body as Record<string, unknown>), name: checked.name };
   }
   let input;
+  const bodyRecord = body && typeof body === "object" ? (body as Record<string, unknown>) : null;
+  // 빈 문자열은 "썸네일 없음" 요청으로 본다(검증기는 빈 문자열을 거부한다).
+  const bodyHasThumbnail =
+    !!bodyRecord && "thumbnailUrl" in bodyRecord && (typeof bodyRecord.thumbnailUrl !== "string" || !!bodyRecord.thumbnailUrl.trim());
   try {
-    input = validateVideoInput({ ...presentVideo(current), ...(typeof body === "object" && body ? body : {}) });
+    const merged: Record<string, unknown> = { ...presentVideo(current), ...(bodyRecord ?? {}) };
+    // R2 업로드처럼 썸네일이 빈 값인 행: 요청이 썸네일을 바꾸지 않으면 검증기의 "thumbnailUrl가 필요해요"에 걸리지 않게 한다.
+    if (typeof merged.thumbnailUrl === "string" && !merged.thumbnailUrl.trim()) {
+      delete merged.thumbnailUrl;
+    }
+    input = validateVideoInput(merged);
   } catch (error) {
     return nestError(error instanceof Error ? error.message : "영상 정보가 올바르지 않아요", 400);
   }
@@ -84,7 +101,9 @@ export async function handleVideoUpdate(request: Request, env: CloudEnv, id: str
     input.name,
     input.url,
     input.durationSec,
-    input.thumbnailUrl,
+    // 요청에 thumbnailUrl 이 없으면 기존 값을 그대로 둔다(예: R2 업로드는 썸네일이 비어 있음).
+    // 검증기의 기본값(영상 주소)으로 덮어쓰지 않는다.
+    bodyHasThumbnail ? input.thumbnailUrl : current.thumbnail_url,
     input.width,
     input.height,
     now,

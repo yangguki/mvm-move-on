@@ -56,6 +56,7 @@ import {
   handleVideoBucketList,
   handleVideoBucketRegister,
 } from "./routes/video-r2";
+import { handleFolderCreate, handleFolderDelete, handleVideoBrowse } from "./routes/folders";
 
 export type RouteHandler = (
   request: Request,
@@ -91,6 +92,9 @@ const HANDLERS: Record<string, RouteHandler> = {
   "videos-bucket-list": (req, env) => handleVideoBucketList(req, env),
   "videos-bucket-register": (req, env) => handleVideoBucketRegister(req, env),
   "videos-bucket-delete": (req, env) => handleVideoBucketDelete(req, env),
+  "videos-browse": (req, env) => handleVideoBrowse(req, env),
+  "folders-create": (req, env) => handleFolderCreate(req, env),
+  "folders-delete": (_req, env, _path, params) => handleFolderDelete(_req, env, params.id!),
   "videos-detail": (_req, env, _path, params) => handleVideoGet(_req, env, params.id!),
   "videos-update": (req, env, _path, params) => handleVideoUpdate(req, env, params.id!),
   "videos-delete": (_req, env, _path, params) => handleVideoDelete(_req, env, params.id!),

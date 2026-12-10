@@ -28,6 +28,8 @@ export type AdminVideo = {
   error: string | null;
   sizeBytes: number | null;
   createdAt: string;
+  /** 운동 영상 폴더 (null = 최상위). 클라우드 모드만 */
+  folderId?: string | null;
 };
 
 export type R2BucketItem = {
@@ -129,7 +131,10 @@ export function uploadR2VideoMp4(
   file: File,
   options: {
     durationSec?: number;
+    /** 빌더: R2 접두사 직접 지정 */
     folder?: string;
+    /** 운동 영상 화면: DB 폴더 id (null = 최상위). 지정하면 folder 보다 우선 */
+    folderId?: string | null;
     onProgress?: (percent: number) => void;
   } = {},
 ): Promise<R2UploadResult> {
@@ -140,7 +145,9 @@ export function uploadR2VideoMp4(
     if (options.durationSec != null && Number.isInteger(options.durationSec) && options.durationSec >= 1 && options.durationSec <= 3600) {
       q.set("durationSec", String(options.durationSec));
     }
-    if (options.folder) {
+    if (options.folderId !== undefined) {
+      q.set("folderId", options.folderId ?? "");
+    } else if (options.folder) {
       q.set("folder", options.folder);
     }
     const query = q.toString();

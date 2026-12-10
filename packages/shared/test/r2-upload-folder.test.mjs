@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  parseR2NewFolderName,
   parseR2VideoUploadFolder,
-  r2UploadSaveLocation,
   r2VideoUploadFolderBlockedReason,
   validateR2FolderSegment,
   R2_VIDEO_UPLOAD_FOLDER_MAX_LEN,
@@ -58,23 +56,4 @@ test("parseR2VideoUploadFolder rejects whitespace-only or dot segments server-si
   assert.equal(parseR2VideoUploadFolder("videos/ /").ok, false);
   assert.equal(parseR2VideoUploadFolder("videos/./x/").ok, false);
   assert.equal(parseR2VideoUploadFolder("videos/하체/").ok, true);
-});
-
-test("parseR2NewFolderName builds a prefix under videos/", () => {
-  assert.deepEqual(parseR2NewFolderName("하체", "videos/"), { ok: true, name: "하체", prefix: "videos/하체/" });
-  assert.deepEqual(parseR2NewFolderName("  상체  ", "videos/하체/"), { ok: true, name: "상체", prefix: "videos/하체/상체/" });
-  assert.deepEqual(parseR2NewFolderName("a", ""), { ok: true, name: "a", prefix: "videos/a/" });
-  assert.deepEqual(parseR2NewFolderName("a", "videos/x"), { ok: true, name: "a", prefix: "videos/x/a/" });
-});
-
-test("parseR2NewFolderName rejects bad names and parents outside videos/", () => {
-  for (const bad of ["", "   ", "a/b", "../x", "..", "a\\b", "a\x01", "x".repeat(61)]) {
-    assert.equal(parseR2NewFolderName(bad, "videos/").ok, false, JSON.stringify(bad));
-  }
-  assert.equal(parseR2NewFolderName("ok", "other/").ok, false);
-});
-
-test("r2UploadSaveLocation defaults to videos/", () => {
-  assert.equal(r2UploadSaveLocation(""), "videos/");
-  assert.equal(r2UploadSaveLocation("videos/하체/"), "videos/하체/");
 });

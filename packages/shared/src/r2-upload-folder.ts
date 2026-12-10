@@ -82,26 +82,3 @@ export function validateR2FolderSegment(segment: string): string | null {
   return null;
 }
 
-export type R2NewFolderResult = { ok: true; name: string; prefix: string } | { ok: false; message: string };
-
-/**
- * New folder typed by the user, created under `parentPrefix` (listing prefix; `""` = bucket root → `videos/`).
- * The result `prefix` is always under `videos/` and ends with `/`.
- */
-export function parseR2NewFolderName(raw: string, parentPrefix: string): R2NewFolderResult {
-  const name = raw.trim();
-  const segmentErr = validateR2FolderSegment(name);
-  if (segmentErr) return { ok: false, message: segmentErr };
-  if (name.length > R2_FOLDER_NAME_MAX_LEN) {
-    return { ok: false, message: `폴더 이름은 ${R2_FOLDER_NAME_MAX_LEN}자 이하여야 해요` };
-  }
-  const base = parentPrefix.trim() === "" ? "videos/" : parentPrefix.endsWith("/") ? parentPrefix : `${parentPrefix}/`;
-  const parsed = parseR2VideoUploadFolder(`${base}${name}/`);
-  if (!parsed.ok) return parsed;
-  return { ok: true, name, prefix: parsed.prefix };
-}
-
-/** Folder shown as "저장 위치": the open listing prefix, or `videos/` when at bucket root. */
-export function r2UploadSaveLocation(listingPrefix: string): string {
-  return listingPrefix.trim() === "" ? "videos/" : listingPrefix;
-}

@@ -30,6 +30,8 @@ export const STATIC_ROUTES: Omit<RouteDef, "paramNames">[] = [
   { method: "GET", pattern: /^\/api\/admin\/v1\/videos$/, auth: "admin", name: "videos-list" },
   { method: "POST", pattern: /^\/api\/admin\/v1\/videos$/, auth: "admin", name: "videos-create" },
   { method: "GET", pattern: /^\/api\/admin\/v1\/videos\/bucket$/, auth: "admin", name: "videos-bucket-list" },
+  { method: "GET", pattern: /^\/api\/admin\/v1\/videos\/browse$/, auth: "admin", name: "videos-browse" },
+  { method: "POST", pattern: /^\/api\/admin\/v1\/folders$/, auth: "admin", name: "folders-create" },
   {
     method: "DELETE",
     pattern: /^\/api\/admin\/v1\/videos\/bucket$/,
@@ -118,6 +120,13 @@ const DYNAMIC_ROUTES: RouteDef[] = [
     pattern: /^\/api\/admin\/v1\/videos\/([^/]+)$/,
     auth: "admin",
     name: "videos-delete",
+    paramNames: ["id"],
+  },
+  {
+    method: "DELETE",
+    pattern: /^\/api\/admin\/v1\/folders\/([^/]+)$/,
+    auth: "admin",
+    name: "folders-delete",
     paramNames: ["id"],
   },
   {

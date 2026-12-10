@@ -9,6 +9,7 @@
     "check-seed": "node scripts/check-seed.mjs",
     "db:migrate:local": "wrangler d1 migrations apply mvn --local",
     "db:seed:local": "node scripts/seed-local.mjs",
+    "db:backfill-folders:local": "pnpm --filter @mvn/shared build && node --import tsx/esm scripts/backfill-video-folders.mjs",
     "dev": "wrangler pages dev public --port 8788 --binding ADMIN_PASSWORD=local-dev-password --binding SESSION_SECRET=local-dev-secret --binding JWT_DEVICE_SECRET=mvn-device-secret",
     "typecheck": "tsc --noEmit",
     "pretest": "pnpm --filter @mvn/shared build",

@@ -11,6 +11,8 @@ export type VideoDbRow = {
   error: string | null;
   size_bytes: number | null;
   created_at: string;
+  /** 0003_video_folders 이후. NULL = 최상위 */
+  folder_id?: string | null;
 };
 
 export function presentVideo(row: VideoDbRow) {
@@ -27,5 +29,6 @@ export function presentVideo(row: VideoDbRow) {
     error: row.error,
     sizeBytes: row.size_bytes,
     createdAt: row.created_at,
+    folderId: row.folder_id ?? null,
   };
 }

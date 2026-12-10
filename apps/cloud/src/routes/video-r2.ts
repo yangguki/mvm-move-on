@@ -16,6 +16,7 @@ import {
   sanitizeVideoKey,
   validateR2ObjectKeyPath,
 } from "../r2-videos";
+import { resolveTargetFolder, uploadPrefixForFolder } from "./folders";
 import { type VideoDbRow, presentVideo } from "./video-db";
 
 const LIST_LIMIT = 100;
@@ -30,6 +31,8 @@ export async function insertRegisteredR2Video(
     width?: number;
     height?: number;
     thumbnailUrl?: string;
+    /** 등록할 폴더 (NULL/생략 = 최상위) */
+    folderId?: string | null;
   } = {},
 ): Promise<VideoDbRow> {
   const publicBase = (env.R2_PUBLIC_BASE_URL ?? "").trim();
@@ -66,16 +69,23 @@ export async function insertRegisteredR2Video(
   const now = new Date().toISOString();
   await run(
     env.DB,
-    `INSERT INTO videos (id, name, url, duration_sec, thumbnail_url, width, height, status, source_type, error, size_bytes, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 'ready', 'r2', NULL, ?, ?, ?)`,
+    `INSERT INTO videos (id, name, url, duration_sec, thumbnail_url, width, height, status, source_type, error, size_bytes, folder_id, created_at, updated_at)
+     SELECT ?, ?, ?, ?, ?, ?, ?, 'ready', 'r2', NULL, ?,
+            CASE WHEN ? IS NOT NULL AND NOT EXISTS (SELECT 1 FROM folders WHERE id = ?) THEN NULL ELSE ? END,
+            ?, ?`,
     id,
     input.name,
     input.url,
     input.durationSec,
-    input.thumbnailUrl,
+    // R2 업로드에는 별도 썸네일이 없다. 예전처럼 영상 주소를 넣으면 관리자 카드가 깨진 이미지가 되므로
+    // 명시된 썸네일이 없으면 빈 값으로 둔다(화면은 <video> 첫 프레임 사용). 기존 행은 바꾸지 않는다.
+    overrides.thumbnailUrl?.trim() || "",
     input.width,
     input.height,
     sizeBytes,
+    overrides.folderId ?? null,
+    overrides.folderId ?? null,
+    overrides.folderId ?? null,
     now,
     now,
   );
@@ -112,7 +122,15 @@ export async function handleVideoUpload(request: Request, env: CloudEnv): Promis
   }
 
   let uploadFolderPrefix = "videos/";
-  if (url.searchParams.has("folder")) {
+  let targetFolderId: string | null = null;
+  if (url.searchParams.has("folderId")) {
+    // 운동 영상 화면: DB 폴더 기준. R2 접두사는 폴더 경로를 따르되 ASCII 로 만든다.
+    const target = await resolveTargetFolder(env, url.searchParams.get("folderId"));
+    if (!target.ok) return nestError(target.message, 404);
+    targetFolderId = target.folder?.id ?? null;
+    uploadFolderPrefix = uploadPrefixForFolder(target.folder);
+  } else if (url.searchParams.has("folder")) {
+    // 프로그램 빌더의 R2 폴더 선택 업로드 (R2 접두사 직접 지정, 폴더 미지정 = 최상위)
     const parsed = parseR2VideoUploadFolder(url.searchParams.get("folder") ?? "");
     if (!parsed.ok) {
       return nestError(parsed.message, 400);
@@ -144,7 +162,7 @@ export async function handleVideoUpload(request: Request, env: CloudEnv): Promis
   if (url.searchParams.get("register") === "1") {
     try {
       const durationSec = parseOptionalUploadDurationSec(url.searchParams.get("durationSec"));
-      const overrides: { durationSec?: number } = {};
+      const overrides: { durationSec?: number; folderId?: string | null } = { folderId: targetFolderId };
       if (durationSec != null) overrides.durationSec = durationSec;
       // 등록 이름은 원본 파일명(확장자 제외, 한글 유지)을 사용합니다.
       const row = await insertRegisteredR2Video(env, key, contentLength, {
