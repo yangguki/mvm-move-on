@@ -19,9 +19,9 @@ import {
   X,
 } from "lucide-react";
 import { api, ApiError, apiUrl } from "@/lib/api";
+import { VideoCardThumb } from "@/components/video-card-thumb";
 import {
   R2_FOLDER_NAME_MAX_LEN,
-  isRealImageThumbnail,
   VIDEO_FOLDER_DEPTH_LIMIT_MESSAGE,
   VIDEO_FOLDER_ROOT_LABEL,
   VIDEO_NAME_MAX_LEN,
@@ -34,7 +34,6 @@ import {
   formatVideoDuration,
   isYouTubeUrl,
   parseYouTubeVideoId,
-  youtubeThumbnailUrl,
   resolveExternalVideoThumbnail,
   youtubeNocookieEmbedUrl,
 } from "@mvn/shared";
@@ -88,57 +87,6 @@ const STATUS_LABELS: Record<string, { label: string; color: string }> = {
   failed: { label: "실패", color: "#ef4444" },
 };
 
-
-/**
- * 카드 미리보기: 진짜 이미지 썸네일만 <img> 로 쓴다. 없으면 <video> 첫 프레임,
- * 그것도 실패하면 영상 아이콘 자리표시자.
- */
-function VideoCardThumb({ video }: { video: VideoItem }) {
-  const [imgFailed, setImgFailed] = useState(false);
-  const [frameFailed, setFrameFailed] = useState(false);
-  // 저장된 썸네일이 이미지가 아니면 YouTube 영상은 YouTube 썸네일을 쓴다.
-  const ytId = parseYouTubeVideoId(video.url);
-  const imageSrc = isRealImageThumbnail(video.thumbnailUrl, video.url)
-    ? video.thumbnailUrl
-    : ytId
-      ? youtubeThumbnailUrl(ytId)
-      : "";
-  const useImage = !!imageSrc && !imgFailed;
-  if (useImage) {
-    return (
-      <img
-        src={imageSrc}
-        alt=""
-        data-testid="video-thumb-image"
-        onError={() => setImgFailed(true)}
-        style={{ width: "100%", height: "100%", objectFit: "cover" }}
-      />
-    );
-  }
-  if (video.url && !ytId && !frameFailed) {
-    return (
-      <video
-        // #t=0.1: 일부 브라우저가 첫 프레임 대신 검은 화면을 그리는 것을 피한다.
-        src={`${video.url}#t=0.1`}
-        preload="metadata"
-        muted
-        playsInline
-        aria-hidden
-        data-testid="video-thumb-frame"
-        onError={() => setFrameFailed(true)}
-        style={{ width: "100%", height: "100%", objectFit: "cover", pointerEvents: "none" }}
-      />
-    );
-  }
-  return (
-    <div
-      data-testid="video-thumb-placeholder"
-      style={{ display: "flex", alignItems: "center", justifyContent: "center", width: "100%", height: "100%", background: "#27272a" }}
-    >
-      <Play className="i" aria-hidden style={{ color: "#a1a1aa", width: 28, height: 28 }} />
-    </div>
-  );
-}
 
 export default function VideosPage() {
   const cloud = isCloudDataMode();

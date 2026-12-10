@@ -24,6 +24,7 @@ import {
   Timer,
   Trash2,
   Tv,
+  Video,
 } from "lucide-react";
 import {
   buildHtmlSkinStepPreviewDocument,
@@ -56,19 +57,15 @@ import { ApiError, api } from "@/lib/api";
 import { isCloudDataMode } from "@/lib/data-mode";
 import { readMp4DurationSec } from "@/lib/mp4-duration";
 import {
-  fetchR2BucketList,
-  formatR2BucketPickerLabel,
-  parseR2PickerSelectValue,
   registerR2BucketVideo,
   registeredVideoForR2BucketItem,
-  r2PickerSelectValue,
-  unregisteredR2BucketItems,
   type AdminVideo,
   type R2BucketItem,
 } from "@/lib/r2-videos";
 import { fetchYouTubeDurationSec } from "@/lib/youtube-duration";
 import { useUnsavedChangesGuard } from "@/lib/unsaved-changes-guard";
 import { R2FolderPickerModal } from "./r2-folder-picker-modal";
+import { VideoCardThumb } from "@/components/video-card-thumb";
 
 type Kind = "countdown" | "exercise" | "rest";
 type Frame = "exercise" | "next" | "rest";
@@ -139,26 +136,6 @@ function adminVideoToVideoItem(video: AdminVideo): VideoItem {
     height: video.height,
     status: video.status,
   };
-}
-
-async function loadR2BucketItemsForBuilder(): Promise<{
-  items: R2BucketItem[];
-  publicBaseConfigured: boolean;
-}> {
-  const maxPages = 5;
-  let items: R2BucketItem[] = [];
-  let cursor: string | undefined;
-  let truncated = false;
-  let publicBaseConfigured = true;
-  for (let page = 0; page < maxPages; page++) {
-    const res = await fetchR2BucketList(cursor ? { cursor } : undefined);
-    items = items.concat(res.items);
-    publicBaseConfigured = res.publicBaseConfigured;
-    truncated = res.truncated;
-    cursor = res.cursor ?? undefined;
-    if (!truncated || !cursor) break;
-  }
-  return { items, publicBaseConfigured };
 }
 
 function clock(total: number) {
@@ -446,9 +423,7 @@ export function BuilderScreen({
     restImageUrl: "/skins/neon-arcade/rest_image.jpg",
   });
   const [videos, setVideos] = useState<VideoItem[]>([]);
-  const [r2BucketItems, setR2BucketItems] = useState<R2BucketItem[]>([]);
   const [r2PublicBaseConfigured, setR2PublicBaseConfigured] = useState(true);
-  const [r2BucketListFailed, setR2BucketListFailed] = useState(false);
   const [r2PickBusy, setR2PickBusy] = useState(false);
   const [r2FolderModalOpen, setR2FolderModalOpen] = useState(false);
   const [r2FolderPrefix, setR2FolderPrefix] = useState("");
@@ -532,18 +507,6 @@ export function BuilderScreen({
       setSkins(skinList.items);
       setAudioItems(audioList.items);
       setVoicePacks(packList.items);
-      if (cloud) {
-        void loadR2BucketItemsForBuilder()
-          .then((data) => {
-            setR2BucketItems(data.items);
-            setR2PublicBaseConfigured(data.publicBaseConfigured);
-            setR2BucketListFailed(false);
-          })
-          .catch(() => {
-            setR2BucketItems([]);
-            setR2BucketListFailed(true);
-          });
-      }
       // Never silently open another program when there is no initialId.
       if (!initialId) {
         setEmpty(true);
@@ -891,11 +854,6 @@ export function BuilderScreen({
     });
   }
 
-  const unregisteredR2PickerItems = useMemo(() => {
-    if (!isCloudDataMode()) return [];
-    return unregisteredR2BucketItems(r2BucketItems, videos);
-  }, [r2BucketItems, videos]);
-
   function applyVideoPickAtStep(
     stepIndex: number,
     video: VideoItem,
@@ -948,13 +906,6 @@ export function BuilderScreen({
       const created = await registerR2BucketVideo(item.key, durationSec != null ? { durationSec } : {});
       const videoItem = adminVideoToVideoItem(created);
       setVideos((cur) => (cur.some((v) => v.id === created.id) ? cur : [videoItem, ...cur]));
-      setR2BucketItems((cur) => {
-        const hasKey = cur.some((row) => row.key === item.key);
-        if (hasKey) {
-          return cur.map((row) => (row.key === item.key ? { ...row, registeredVideoId: created.id } : row));
-        }
-        return [{ ...item, registeredVideoId: created.id }, ...cur];
-      });
 
       const step = stepsRef.current[stepIndex];
       if (!step || stepVideoPickFingerprint(step) !== guardFingerprint) return;
@@ -967,12 +918,6 @@ export function BuilderScreen({
     } finally {
       setR2PickBusy(false);
     }
-  }
-
-  async function handleR2VideoPick(stepIndex: number, key: string) {
-    const item = r2BucketItems.find((row) => row.key === key);
-    if (!item) return;
-    await applyR2BucketItemPick(stepIndex, item);
   }
 
   function handleR2FolderModalPick(item: R2BucketItem) {
@@ -1447,7 +1392,6 @@ export function BuilderScreen({
   const ticks = useMemo(() => ticksFor(total), [total]);
   const playhead = total ? (playElapsed / total) * 100 : 0;
   const preview = FRAME_SRC[frame];
-  const thumb = current ? thumbFor(current) : null;
   const showRepublishBadge = needsRepublish || (published != null && status === "draft");
 
   useEffect(() => {
@@ -2153,84 +2097,51 @@ export function BuilderScreen({
                         </span>
                       ) : null}
                     </span>
-                    <div className="media">
-                      <span className="thumb">
-                        {(() => {
-                          const picked = videos.find((video) => video.id === current.videoId);
-                          const src = picked?.thumbnailUrl || thumb;
-                          return src ? <img src={src} alt="" /> : null;
-                        })()}
-                      </span>
-                      <div className="grow">
-                        <select
-                          className="input"
-                          value={current.videoId ?? ""}
-                          disabled={r2PickBusy}
-                          onChange={(event) => {
-                            const r2Key = parseR2PickerSelectValue(event.target.value);
-                            if (r2Key) {
-                              void handleR2VideoPick(selected, r2Key);
-                              return;
-                            }
-                            const video = videos.find((item) => item.id === event.target.value);
-                            const patch: Partial<Step> = {
-                              videoId: event.target.value || null,
-                              label: isHtmlSkin ? current.label : current.label || video?.name || "새 운동",
-                            };
-                            if (video) {
-                              Object.assign(
-                                patch,
-                                timingPatchWhenVideoChanged({
-                                  durationManual: current.durationManual,
-                                  durationUserEdited: current.durationUserEdited,
-                                  currentRepeatCount: current.repeatCount,
-                                  videoDurationSec: video.durationSec,
-                                  defaultTiming: defaultVideoStepTiming(currentScreen, video),
-                                }),
-                              );
-                            }
-                            update(selected, patch);
-                          }}
-                        >
-                          <option value="">영상 선택</option>
-                          {videos.filter((v) => !v.status || v.status === "ready").map((video) => (
-                            <option key={video.id} value={video.id}>
-                              {video.name}
-                            </option>
-                          ))}
-                          {isCloudDataMode() ? (
-                            <optgroup label="R2 버킷 (미등록)">
-                              {!r2PublicBaseConfigured ? (
-                                <option disabled value="__r2_public_base_missing__">
-                                  R2_PUBLIC_BASE_URL 설정 필요
-                                </option>
+                    <div className="media" data-testid="builder-selected-video">
+                      {(() => {
+                        const picked = videos.find((video) => video.id === current.videoId);
+                        return (
+                          <>
+                            <span className="thumb" data-testid="builder-selected-video-thumb">
+                              {picked ? (
+                                <VideoCardThumb key={picked.id} video={picked} />
                               ) : (
-                                unregisteredR2PickerItems.map((item) => (
-                                  <option key={item.key} value={r2PickerSelectValue(item.key)}>
-                                    {formatR2BucketPickerLabel(item)}
-                                  </option>
-                                ))
+                                <div
+                                  data-testid="video-thumb-placeholder"
+                                  style={{ display: "flex", alignItems: "center", justifyContent: "center", width: "100%", height: "100%", background: "#f3f4f6" }}
+                                >
+                                  <Video className="i" aria-hidden style={{ color: "#9ca3af" }} />
+                                </div>
                               )}
-                            </optgroup>
-                          ) : null}
-                        </select>
-                        {isCloudDataMode() ? (
-                          <button
-                            type="button"
-                            className="btn btn-outline"
-                            style={{ marginTop: 8 }}
-                            disabled={r2PickBusy}
-                            onClick={() => {
-                              setR2FolderPickError("");
-                              setR2FolderModalOpen(true);
-                            }}
-                          >
-                            R2 폴더에서 찾아보기
-                          </button>
-                        ) : null}
-                        {r2BucketListFailed ? (
-                          <small style={{ color: "var(--muted, #6b7280)" }}>R2 버킷 목록을 불러오지 못했어요</small>
-                        ) : null}
+                            </span>
+                            <div className="grow" style={{ minWidth: 0, display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 8 }}>
+                              <b
+                                data-testid="builder-selected-video-name"
+                                title={picked ? picked.name : undefined}
+                                style={{
+                                  maxWidth: "100%",
+                                  overflow: "hidden",
+                                  textOverflow: "ellipsis",
+                                  whiteSpace: "nowrap",
+                                  color: picked ? undefined : "var(--muted, #6b7280)",
+                                  fontWeight: picked ? 600 : 400,
+                                }}
+                              >
+                                {picked ? picked.name : "선택된 영상 없음"}
+                              </b>
+                              {isCloudDataMode() ? (
+                                <button
+                                  type="button"
+                                  className="btn btn-outline"
+                                  disabled={r2PickBusy}
+                                  onClick={() => {
+                                    setR2FolderPickError("");
+                                    setR2FolderModalOpen(true);
+                                  }}
+                                >
+                                  {picked ? "영상 바꾸기" : "R2 폴더에서 찾아보기"}
+                                </button>
+                              ) : null}
                         <R2FolderPickerModal
                           open={r2FolderModalOpen}
                           folderPrefix={r2FolderPrefix}
@@ -2251,24 +2162,10 @@ export function BuilderScreen({
                             if (!video) return;
                             const videoItem = adminVideoToVideoItem(video);
                             setVideos((cur) => (cur.some((v) => v.id === video.id) ? cur : [videoItem, ...cur]));
-                            setR2BucketItems((cur) => {
-                              const hasKey = cur.some((row) => row.key === result.key);
-                              if (hasKey) {
-                                return cur.map((row) =>
-                                  row.key === result.key ? { ...row, registeredVideoId: video.id } : row,
-                                );
-                              }
-                              return [
-                                {
-                                  key: result.key,
-                                  size: result.size,
-                                  uploaded: result.uploaded,
-                                  url: result.url,
-                                  registeredVideoId: video.id,
-                                },
-                                ...cur,
-                              ];
-                            });
+                            // 모달에서 업로드한 영상도 이 단계의 선택 영상으로 적용한다(기존 select 와 같은 반복·재생 시간 규칙).
+                            applyVideoPickAtStep(selected, videoItem);
+                            setR2FolderModalOpen(false);
+                            setR2FolderPickError("");
                           }}
                         />
                         {(() => {
@@ -2322,7 +2219,10 @@ export function BuilderScreen({
                             <small>URL 등록 방식 · GIF→mp4 변환은 나중에</small>
                           );
                         })()}
-                      </div>
+                            </div>
+                            </>
+                              );
+                            })()}
                     </div>
                     <div className="two" style={{ marginTop: 8 }}>
                       <input
