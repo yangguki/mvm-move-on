@@ -1992,6 +1992,7 @@ export function BuilderScreen({
                       </option>
                     ))}
                 </select>
+                <small data-testid="builder-music-default-hint">설정하지 않으면 기본 음악이 재생돼요</small>
               </div>
               <div className="field">
                 <span className="label">음성 팩</span>
@@ -2014,9 +2015,23 @@ export function BuilderScreen({
                   ))}
                 </select>
                 <small>게시에 url이 스냅샷에 풀립니다</small>
+                <small data-testid="builder-voice-default-hint" style={{ display: "block" }}>
+                  설정하지 않으면 기본 카운트다운 음성(5·4·3·2·1)이 나와요
+                </small>
               </div>
             </div>
-          ) : null}
+          ) : (
+            <div
+              className="insp-body"
+              data-testid="builder-audio-cloud-note"
+              style={{ borderBottom: "1px solid var(--border, #e5e7eb)", paddingBottom: 12, marginBottom: 4 }}
+            >
+              <div className="field">
+                <span className="label">배경음악·카운트다운</span>
+                <small>기본 배경음악과 카운트다운 음성(5·4·3·2·1)이 자동으로 재생돼요</small>
+              </div>
+            </div>
+          )}
           {current ? (
             <>
               <div className="insp-body">

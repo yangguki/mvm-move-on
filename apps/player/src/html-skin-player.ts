@@ -21,6 +21,7 @@ import {
   type PublishedSnapshot,
   type SkinScreenSnapshot,
 } from "@mvn/shared";
+import { PlaybackAudio } from "./playback-audio";
 import { loadYouTubeIframeApi, youtubePlayerVars, type YouTubeIframeApi } from "./youtube-iframe-api";
 
 type HtmlSkinProgram = PublishedSnapshot & {
@@ -91,13 +92,18 @@ export class HtmlSkinPlayer {
   private preloadUrlById = new Map<string, string>();
   private lastStepNavAt = 0;
   private static readonly STEP_NAV_DEBOUNCE_MS = 250;
+  private readonly audio = new PlaybackAudio(import.meta.env.BASE_URL);
   private readonly playbackCountdown = createPlaybackCountdownController({
     fallbackMs: PLAYBACK_COUNTDOWN_FALLBACK_MS,
     schedule: (fn, ms) => window.setTimeout(fn, ms),
     cancel: (id) => window.clearTimeout(id as number),
     onStart: () => {
       if (this.playbackCountdownStartGen !== this.mountGeneration) return;
-      if (!this.paused) this.startTickTimer();
+      if (!this.paused) {
+        // 운동 단계 시작 신호(go). 5초 이하 단계는 카운트다운 숫자와 겹치지 않게 생략
+        if (this.tickItem?.type === "exercise" && this.tickItem.durationSec > 5) this.audio.go();
+        this.startTickTimer();
+      }
     },
   });
 
@@ -115,6 +121,7 @@ export class HtmlSkinPlayer {
     this.clearPreloadWaitTimer();
     this.playbackCountdown.dispose();
     this.stopTimer();
+    this.audio.stop();
     this.clearSlotMounts();
     this.disposeMediaPool();
     if (this.iframe) this.iframe.remove();
@@ -132,6 +139,7 @@ export class HtmlSkinPlayer {
   setPaused(paused: boolean): void {
     if (this.paused === paused) return;
     this.paused = paused;
+    this.audio.setPaused(paused);
     if (paused) {
       this.stopTimer();
     } else if (this.playbackCountdown.hasStarted()) {
@@ -373,6 +381,7 @@ export class HtmlSkinPlayer {
   private startTickTimer(): void {
     if (!this.iframe || !this.tickItem || this.paused) return;
     this.stopTimer();
+    this.cueCountdown();
     this.timer = window.setInterval(() => {
       this.tickLeft -= 1;
       if (this.tickLeft <= 0) {
@@ -380,9 +389,16 @@ export class HtmlSkinPlayer {
         this.showStep(this.tickPlayIndex + 1);
         return;
       }
+      this.cueCountdown();
       const t = this.buildTokens(this.tickItem!, this.tickLeft);
       this.postTokens(t);
     }, 1000);
+  }
+
+  /** 남은 시간이 1~5초면 카운트다운 숫자 음성 (프로그램 음성 팩 > 기본 음성) */
+  private cueCountdown(): void {
+    if (this.tickLeft < 1 || this.tickLeft > 5) return;
+    this.audio.countdown(`${this.mountGeneration}`, this.tickLeft);
   }
 
   private showStep(playIndex: number): void {
@@ -392,6 +408,8 @@ export class HtmlSkinPlayer {
       this.callbacks.onDone();
       return;
     }
+    // 배경음악 (프로그램 음악 > 기본 음악). 같은 음원이면 끊김 없이 이어서 재생
+    this.audio.begin(this.program.skin);
     this.index = playIndex;
     this.mountGeneration += 1;
     this.playbackCountdown.reset();

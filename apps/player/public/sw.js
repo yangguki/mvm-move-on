@@ -40,6 +40,10 @@ self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET" || url.origin !== self.location.origin) {
     return;
   }
+  // 기본 음원(/audio/*)은 <audio>가 Range(206) 요청을 보내므로 SW 캐시(put 불가)를 거치지 않고 브라우저에 맡긴다.
+  if (url.pathname.includes("/audio/")) {
+    return;
+  }
   // 해시가 붙은 정적 번들(/assets/)은 내용이 바뀌면 파일명이 바뀌므로 캐시 우선.
   // 그 외(index.html 등 셸)는 네트워크 우선 + 오프라인 시에만 캐시 폴백:
   // 셸을 캐시 우선으로 두면 재배포 후 옛 index.html 이 삭제된 번들(404)을 참조해

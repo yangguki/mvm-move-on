@@ -4,6 +4,7 @@ export * from "./program";
 export * from "./step-duration";
 export * from "./validate";
 export * from "./audio";
+export * from "./default-audio";
 export * from "./youtube";
 export * from "./html-skin";
 export * from "./playback-countdown";
