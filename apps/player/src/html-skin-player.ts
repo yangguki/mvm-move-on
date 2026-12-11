@@ -13,6 +13,7 @@ import {
   directMediaSlotOverlayCss,
   resolvePlayStepNav,
   resolveStepScreen,
+  screenHasNextVideoSlot,
   shouldPlayCountdownForStep,
   youtubeCoverTransform,
   youtubeThumbnailUrl,
@@ -509,7 +510,7 @@ export class HtmlSkinPlayer {
         this.slotMounts.push(mount);
       }
     }
-    if (screen.hasNextVideoSlot && item.next?.video?.url) {
+    if (screenHasNextVideoSlot(screen) && item.next?.video?.url) {
       const url = item.next.video.url;
       const ytId = parseYouTubeVideoId(url);
       if (ytId) {
@@ -816,7 +817,7 @@ export class HtmlSkinPlayer {
         return;
       }
       if (isNext) {
-        if (!screen.hasNextVideoSlot || !item?.next?.video?.url) {
+        if (!screenHasNextVideoSlot(screen) || !item?.next?.video?.url) {
           mount.el.style.display = "none";
           return;
         }

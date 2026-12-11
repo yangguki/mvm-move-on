@@ -35,3 +35,17 @@ export function resolveStepScreen(
   if (screenId && screens[screenId]) return screens[screenId];
   return pickFallbackVideoScreen(ordered);
 }
+const NEXT_VIDEO_SLOT_ATTR = /\bdata-mvn-next-video\b/i;
+
+/**
+ * 화면에 NEXT 영상 슬롯이 있는지. 화면 편집기의 슬롯 유형은 하나만 고를 수 있어서
+ * ("영상"으로 저장하면 hasNextVideoSlot=false) HTML 에 [data-mvn-next-video] 가 있으면 슬롯으로 봅니다.
+ * 빌더 미리보기도 HTML 의 슬롯에 그대로 다음 영상을 넣으므로 플레이어와 같아집니다.
+ */
+export function screenHasNextVideoSlot(
+  screen: Pick<SkinScreenSnapshot, "hasNextVideoSlot" | "html"> | null | undefined,
+): boolean {
+  if (!screen) return false;
+  if (screen.hasNextVideoSlot) return true;
+  return NEXT_VIDEO_SLOT_ATTR.test(screen.html ?? "");
+}

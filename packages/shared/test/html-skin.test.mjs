@@ -19,6 +19,7 @@ import {
   missingPublishHtmlVideosMessage,
   HTML_SKIN_CONTENT_MAX_BYTES,
   HTML_SKIN_NEXT_HAS_VIDEO_TOKEN,
+  screenHasNextVideoSlot,
   HTML_SKIN_SAMPLE_TOKENS,
 } from "../dist/index.js";
 import { loadNeonArcadeHtmlScreens } from "../neon-arcade-screens/load.mjs";
@@ -396,5 +397,18 @@ describe("ipt-power-bell html screens", () => {
     assert.equal(bySlug.preview.hasNextVideoSlot, true);
     assert.equal(bySlug.change.titleOnly, true);
     assert.equal(bySlug.intro.titleOnly, true);
+  });
+});
+
+describe("screenHasNextVideoSlot", () => {
+  it("uses the flag or the [data-mvn-next-video] slot in HTML", () => {
+    assert.equal(screenHasNextVideoSlot({ hasNextVideoSlot: true, html: "" }), true);
+    // 화면 편집기에서 슬롯 유형 '영상'으로 저장된 웜업 복사본 (플래그 false, HTML 에 NEXT 슬롯)
+    assert.equal(
+      screenHasNextVideoSlot({ hasNextVideoSlot: false, html: '<div data-mvn-video></div><div data-mvn-next-video class="ipb-video"></div>' }),
+      true,
+    );
+    assert.equal(screenHasNextVideoSlot({ hasNextVideoSlot: false, html: "<div data-mvn-video></div>" }), false);
+    assert.equal(screenHasNextVideoSlot(undefined), false);
   });
 });
