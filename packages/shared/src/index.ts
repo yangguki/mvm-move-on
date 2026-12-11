@@ -16,3 +16,4 @@ export * from "./r2-upload-folder";
 export * from "./player-play-step-nav";
 export * from "./video-name";
 export * from "./video-folders";
+export * from "./legacy-next-video";

@@ -1,4 +1,5 @@
-import { presentPlayerProgramSnapshot, type PublishedSnapshot } from "@mvn/shared";
+import { presentPlayerProgramSnapshot, type PlayItem, type PublishedSnapshot } from "@mvn/shared";
+import { attachLegacyNextVideo } from "./legacy-next-video";
 import {
   isCloudDataMode,
   playerApiPrefix,
@@ -39,6 +40,7 @@ let selectedProgram: Program | null = null;
 let deviceToken: string | null = null;
 let isPaused = false;
 let skinIframe: HTMLIFrameElement | null = null;
+let legacyNextVideoDetach: (() => void) | null = null;
 let htmlSkinPlayer: import("./html-skin-player").HtmlSkinPlayer | null = null;
 let playingProgramId: string | null = null;
 let playingPublishedVersion: number | null = null;
@@ -320,6 +322,10 @@ function applyProgramUpdate(detail: ProgramDetail) {
     return;
   }
   skinIframe?.contentWindow?.postMessage({ type: "mvn:program", program: payload, loop: false }, "*");
+  legacyNextVideoDetach?.();
+  legacyNextVideoDetach = skinIframe
+    ? attachLegacyNextVideo(skinIframe, (payload as unknown as { playItems?: PlayItem[] }).playItems)
+    : null;
 }
 
 async function pollTrackedProgramVersion() {
@@ -422,6 +428,10 @@ function launchSkin(program: ProgramDetail) {
 
   skinIframe.onload = () => {
     skinIframe?.contentWindow?.postMessage({ type: "mvn:program", program, loop: false }, "*");
+    legacyNextVideoDetach?.();
+    legacyNextVideoDetach = skinIframe
+      ? attachLegacyNextVideo(skinIframe, (program as unknown as { playItems?: PlayItem[] }).playItems)
+      : null;
   };
 
   window.addEventListener("message", onSkinMessage);
@@ -444,6 +454,8 @@ function cleanup() {
   window.removeEventListener("message", onSkinMessage);
   htmlSkinPlayer?.destroy();
   htmlSkinPlayer = null;
+  legacyNextVideoDetach?.();
+  legacyNextVideoDetach = null;
   skinIframe = null;
   isPaused = false;
   pauseOverlay.classList.remove("show");
