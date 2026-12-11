@@ -1,4 +1,4 @@
-import type { ProgramSkin, VoiceCueKey } from "./program";
+import type { ProgramSkin, StepType, VoiceCueKey } from "./program";
 
 /** 플레이어 정적 파일(apps/player/public/audio) 안의 기본 음원 경로 */
 export type DefaultAudioExt = "mp3" | "ogg";
@@ -79,4 +79,16 @@ export function resolveGoCueUrl(
 ): string | null {
   if (skin?.voicePack) return null;
   return defaultCountdownUrl(base, "go", ext);
+}
+
+/**
+ * 이 단계에서 카운트다운 숫자(5→1) 음성을 낼지 결정합니다.
+ * 기본 음성이든 프로그램 음성 팩이든 운동 단계의 마지막 5초에만 재생합니다 (휴식·가이드는 없음).
+ * skin 인자는 호출부 호환을 위해 남겨 두며 판단에는 쓰지 않습니다.
+ */
+export function shouldPlayCountdownForStep(
+  _skin: Pick<ProgramSkin, "voicePack"> | undefined,
+  stepType: StepType | string | undefined,
+): boolean {
+  return stepType === "exercise";
 }

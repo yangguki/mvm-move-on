@@ -12,6 +12,7 @@ import {
   directMediaSlotOverlayCss,
   resolvePlayStepNav,
   resolveStepScreen,
+  shouldPlayCountdownForStep,
   youtubeCoverTransform,
   youtubeThumbnailUrl,
   youtubeWrapperSlotOverlayCss,
@@ -398,6 +399,8 @@ export class HtmlSkinPlayer {
   /** 남은 시간이 1~5초면 카운트다운 숫자 음성 (프로그램 음성 팩 > 기본 음성) */
   private cueCountdown(): void {
     if (this.tickLeft < 1 || this.tickLeft > 5) return;
+    // 카운트다운 숫자 음성(기본 음성·음성 팩 모두)은 운동 단계에만
+    if (!shouldPlayCountdownForStep(this.program?.skin, this.tickItem?.type)) return;
     this.audio.countdown(`${this.mountGeneration}`, this.tickLeft);
   }
 

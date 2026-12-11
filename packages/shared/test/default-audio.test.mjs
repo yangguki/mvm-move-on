@@ -8,6 +8,7 @@ import {
   resolveBgmUrl,
   resolveCountdownCueUrl,
   resolveGoCueUrl,
+  shouldPlayCountdownForStep,
 } from "../dist/default-audio.js";
 
 describe("default audio", () => {
@@ -49,5 +50,21 @@ describe("default audio", () => {
     assert.equal(resolveCountdownCueUrl({ voicePack: pack }, 2, "/", "mp3"), "/audio/countdown/2.mp3");
     assert.equal(resolveGoCueUrl({ voicePack: pack }, "/", "mp3"), null);
     assert.equal(resolveGoCueUrl(undefined, "/player/", "ogg"), "/player/audio/countdown/go.ogg");
+  });
+
+  it("default countdown voice only on exercise steps", () => {
+    assert.equal(shouldPlayCountdownForStep(undefined, "exercise"), true);
+    assert.equal(shouldPlayCountdownForStep({}, "exercise"), true);
+    assert.equal(shouldPlayCountdownForStep(undefined, "rest"), false);
+    assert.equal(shouldPlayCountdownForStep(undefined, "guide"), false);
+    assert.equal(shouldPlayCountdownForStep({}, undefined), false);
+  });
+
+  it("voice pack countdown is also exercise-only", () => {
+    const voicePack = { id: "v", name: "v", cues: {} };
+    assert.equal(shouldPlayCountdownForStep({ voicePack }, "exercise"), true);
+    assert.equal(shouldPlayCountdownForStep({ voicePack }, "rest"), false);
+    assert.equal(shouldPlayCountdownForStep({ voicePack }, "guide"), false);
+    assert.equal(shouldPlayCountdownForStep({ voicePack }, undefined), false);
   });
 });
