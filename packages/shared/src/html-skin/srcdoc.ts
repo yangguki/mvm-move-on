@@ -1,4 +1,5 @@
 import { sanitizeHtmlSkinContent } from "./sanitize";
+import { HTML_SKIN_NEXT_HAS_VIDEO_TOKEN } from "./tokens";
 
 export type HtmlSkinSrcdocMediaOrigins = {
   imgSrc: string;
@@ -9,7 +10,7 @@ export type HtmlSkinSrcdocMediaOrigins = {
 const RUNTIME_SCRIPT = `
 (function () {
   var TOKEN_RE = /\\{\\{([^{}]+)\\}\\}/g;
-  var ALLOWED_ATTRS = { src: 1, alt: 1, width: 1, height: 1, class: 1, id: 1, style: 1, "data-mvn-video": 1, "data-mvn-next-video": 1, "data-mvn-token": 1 };
+  var ALLOWED_ATTRS = { src: 1, alt: 1, width: 1, height: 1, class: 1, id: 1, style: 1, "data-mvn-video": 1, "data-mvn-next-video": 1, "data-mvn-next-card": 1, "data-mvn-token": 1 };
   var ATTR_TPL_PREFIX = "data-mvn-attr-tpl-";
   var tokens = {};
   var tokensLive = false;
@@ -95,6 +96,44 @@ const RUNTIME_SCRIPT = `
     });
   }
 
+  /** NEXT 카드: [data-mvn-next-card] 가 있으면 그것, 없으면 슬롯에서 위로 올라가며 NEXT 전용 형제만 있는 가장 큰 조상 */
+  function hasForeignContent(el) {
+    if (el.matches && el.matches("[data-mvn-video]")) return true;
+    if (el.querySelector("[data-mvn-video]")) return true;
+    var spans = el.querySelectorAll("[data-mvn-token]");
+    for (var i = 0; i < spans.length; i += 1) {
+      var key = String(spans[i].getAttribute("data-mvn-token") || "").trim();
+      if (key.indexOf("next.") !== 0) return true;
+    }
+    return false;
+  }
+
+  function findNextCard(root, slot) {
+    var explicit = slot.closest("[data-mvn-next-card]");
+    if (explicit && explicit !== root && root.contains(explicit)) return explicit;
+    var card = slot;
+    while (card.parentElement && card.parentElement !== root && card.parentElement.parentElement !== root) {
+      var parentEl = card.parentElement;
+      if (parentEl.querySelector("[data-mvn-video]")) break;
+      var blocked = false;
+      for (var i = 0; i < parentEl.children.length; i += 1) {
+        var sib = parentEl.children[i];
+        if (sib !== card && hasForeignContent(sib)) { blocked = true; break; }
+      }
+      if (blocked) break;
+      card = parentEl;
+    }
+    return card;
+  }
+
+  /** 다음 운동 영상이 없으면 NEXT 카드를 숨깁니다(자리는 유지해 레이아웃이 밀리지 않게 visibility). */
+  function applyNextCardVisibility(root) {
+    var slot = root.querySelector("[data-mvn-next-video]");
+    if (!slot) return;
+    if (!slot.__mvnNextCard) slot.__mvnNextCard = findNextCard(root, slot);
+    slot.__mvnNextCard.style.visibility = tokens["${HTML_SKIN_NEXT_HAS_VIDEO_TOKEN}"] === false ? "hidden" : "";
+  }
+
   function reportVideoSlots() {
     ["[data-mvn-video]", "[data-mvn-next-video]"].forEach(function (sel) {
       var el = document.querySelector(sel);
@@ -115,6 +154,7 @@ const RUNTIME_SCRIPT = `
     var mount = document.getElementById("mvn-screen");
     if (!mount) return;
     applyTokens(mount);
+    applyNextCardVisibility(mount);
     requestAnimationFrame(function () {
       reportVideoSlots();
     });

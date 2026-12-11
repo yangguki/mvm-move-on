@@ -16,6 +16,12 @@ export const HTML_SKIN_TOKENS = [
   "pointColor",
 ] as const;
 
+/**
+ * 플레이어가 화면마다 보내는 내부 제어 토큰(boolean): 다음 운동 영상이 있으면 true.
+ * false 이면 srcdoc 런타임이 NEXT 카드를 숨깁니다. 스킨 HTML 에서 직접 쓰지 않습니다.
+ */
+export const HTML_SKIN_NEXT_HAS_VIDEO_TOKEN = "mvn.nextHasVideo";
+
 export type HtmlSkinTokenName = (typeof HTML_SKIN_TOKENS)[number];
 
 export type HtmlSkinTokenMap = Partial<Record<HtmlSkinTokenName | string, string | number | boolean>>;

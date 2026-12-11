@@ -18,6 +18,7 @@ import {
   collectMissingHtmlProgramVideos,
   missingPublishHtmlVideosMessage,
   HTML_SKIN_CONTENT_MAX_BYTES,
+  HTML_SKIN_NEXT_HAS_VIDEO_TOKEN,
   HTML_SKIN_SAMPLE_TOKENS,
 } from "../dist/index.js";
 import { loadNeonArcadeHtmlScreens } from "../neon-arcade-screens/load.mjs";
@@ -65,6 +66,22 @@ describe("html-skin sanitize", () => {
     assert(doc.includes("nonce-test-nonce"));
     assert(doc.includes("script-src 'nonce-test-nonce'"));
     assert(doc.includes("{{label}}"));
+  });
+
+  it("runtime hides the NEXT card when the control token is false", () => {
+    const doc = buildHtmlSkinSrcdoc("<div data-mvn-next-video></div>", "", {
+      imgSrc: "'self'",
+      mediaSrc: "'self'",
+      fontSrc: "'self'",
+    }, "n");
+    assert.equal(HTML_SKIN_NEXT_HAS_VIDEO_TOKEN, "mvn.nextHasVideo");
+    assert(doc.includes(`tokens["${HTML_SKIN_NEXT_HAS_VIDEO_TOKEN}"] === false`));
+    assert(doc.includes('style.visibility = '));
+    assert(doc.includes('data-mvn-next-card'));
+    // the runtime script must stay syntactically valid
+    const script = doc.match(/<script nonce="n">([\s\S]*)<\/script>/)?.[1];
+    assert(script);
+    assert.doesNotThrow(() => new Function(script));
   });
 });
 

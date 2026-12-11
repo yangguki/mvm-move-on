@@ -8,6 +8,8 @@ const VIDEO_CLASS = "mvn-next-video";
  * 직접 재생 영상(R2 업로드)의 mp4 를 muted loop <video> 로 겹쳐 보여줍니다.
  * 스킨 파일은 건드리지 않고, NEXT 라벨(#nname) 변화를 관찰해 따라갑니다.
  * 썸네일이 있거나 YouTube 이면 기존 이미지 동작을 그대로 둡니다.
+ * 또한 다음 운동이 없어 NEXT 라벨이 비면 NEXT 카드 전체(`.panel.next`)를 숨깁니다
+ * (visibility 라 헤더 그리드 자리는 유지). 다음 운동이 생기면 다시 보입니다.
  */
 export function attachLegacyNextVideo(iframe: HTMLIFrameElement, playItems: readonly PlayItem[] | undefined): () => void {
   let doc: Document | null = null;
@@ -16,14 +18,13 @@ export function attachLegacyNextVideo(iframe: HTMLIFrameElement, playItems: read
   } catch {
     return () => {};
   }
-  if (!doc || !playItems?.some((it) => it.next?.video?.url && !it.next.video.thumbnailUrl?.trim())) {
-    return () => {};
-  }
+  if (!doc) return () => {};
   const nname = doc.getElementById("nname");
   const nmeta = doc.getElementById("nmeta");
   const img = doc.getElementById("nimg") as HTMLImageElement | null;
   const thumb = img?.parentElement;
   if (!nname || !img || !thumb) return () => {};
+  const card = (nname.closest(".panel.next") ?? nname.closest(".next")) as HTMLElement | null;
 
   if (!doc.getElementById(STYLE_ID)) {
     const style = doc.createElement("style");
@@ -43,6 +44,7 @@ export function attachLegacyNextVideo(iframe: HTMLIFrameElement, playItems: read
 
   let currentUrl = "";
   const sync = () => {
+    if (card) card.style.visibility = (nname.textContent ?? "").trim() ? "" : "hidden";
     const meta = nmeta?.textContent ?? "";
     const afterRest = meta ? meta.includes("휴식 후") : undefined;
     const url = resolveLegacyNextVideoUrl(playItems, nname.textContent ?? "", afterRest);
@@ -73,5 +75,6 @@ export function attachLegacyNextVideo(iframe: HTMLIFrameElement, playItems: read
     video.removeAttribute("src");
     video.remove();
     img.style.display = "";
+    if (card) card.style.visibility = "";
   };
 }
