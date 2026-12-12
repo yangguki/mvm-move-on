@@ -254,11 +254,20 @@ function selectProgram(prog: Program, el: HTMLElement) {
   $<HTMLButtonElement>("play-btn").disabled = false;
 }
 
+/**
+ * 클라우드 스냅샷의 오디오 정리.
+ * 게시 시 해석된 skin.music / skin.voicePack(url 이 있는 것)이 있으면 그대로 쓰고,
+ * 없거나 url 이 비어 있으면 해당 필드를 지워 플레이어 기본 음원으로 재생합니다.
+ */
 function stripAudioForCloud<T extends ProgramDetail>(program: T): T {
   if (!isCloudDataMode()) return program;
-  const skin = { ...program.skin, options: { ...program.skin.options } };
-  delete (skin as { music?: unknown }).music;
-  delete (skin as { voicePack?: unknown }).voicePack;
+  const skin = { ...program.skin, options: { ...program.skin.options } } as T["skin"] & {
+    music?: { url?: string };
+    voicePack?: { cues?: Record<string, { url?: string } | undefined> };
+  };
+  if (!skin.music?.url?.trim()) delete skin.music;
+  const hasCue = Object.values(skin.voicePack?.cues ?? {}).some((cue) => !!cue?.url?.trim());
+  if (!hasCue) delete skin.voicePack;
   return { ...program, skin };
 }
 

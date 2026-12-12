@@ -114,9 +114,20 @@ export function validateProgram(raw: unknown): Program {
       name: asString(raw.skin.voicePack.name, "skin.voicePack.name"),
       cues: {} as ResolvedVoicePack["cues"],
     };
+    // 클라우드 음성 팩: go cue. 있으면 보존하고, 없으면 생략합니다(기존 스냅샷과 호환).
+    if (isRecord(cues.go)) {
+      const cue = cues.go;
+      resolved.cues.go = {
+        id: asString(cue.id, "skin.voicePack.cues.go.id"),
+        name: asString(cue.name ?? "go", "skin.voicePack.cues.go.name"),
+        url: asString(cue.url, "skin.voicePack.cues.go.url"),
+        durationSec: asNumber(cue.durationSec ?? 1, "skin.voicePack.cues.go.durationSec"),
+      };
+    }
     for (const key of VOICE_CUE_KEYS) {
       const cue = cues[key];
-      if (!isRecord(cue)) throw new Error(`skin.voicePack.cues.${key}가 필요해요`);
+      // 클라우드 스냅샷은 일부 cue 만 가질 수 있어 빠진 cue 는 건너뜁니다(레거시 스냅샷은 항상 6개가 있음).
+      if (!isRecord(cue)) continue;
       resolved.cues[key] = {
         id: asString(cue.id, `skin.voicePack.cues.${key}.id`),
         name: asString(cue.name ?? key, `skin.voicePack.cues.${key}.name`),

@@ -13,7 +13,7 @@
     "dev": "wrangler pages dev public --port 8788 --binding ADMIN_PASSWORD=local-dev-password --binding SESSION_SECRET=local-dev-secret --binding JWT_DEVICE_SECRET=mvn-device-secret",
     "typecheck": "tsc --noEmit",
     "pretest": "pnpm --filter @mvn/shared build",
-    "test": "node --import tsx/esm --experimental-strip-types --test test/*.test.mjs"
+    "test": "node scripts/run-tests.mjs"
   },
   "dependencies": {
     "@mvn/shared": "workspace:*"

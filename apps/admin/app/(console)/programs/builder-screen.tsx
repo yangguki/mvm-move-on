@@ -56,6 +56,7 @@ import {
 import { ApiError, api } from "@/lib/api";
 import { isCloudDataMode } from "@/lib/data-mode";
 import { readMp4DurationSec } from "@/lib/mp4-duration";
+import { BuilderAudioCloud } from "./builder-audio-cloud";
 import {
   registerR2BucketVideo,
   registeredVideoForR2BucketItem,
@@ -2021,16 +2022,24 @@ export function BuilderScreen({
               </div>
             </div>
           ) : (
-            <div
-              className="insp-body"
-              data-testid="builder-audio-cloud-note"
-              style={{ borderBottom: "1px solid var(--border, #e5e7eb)", paddingBottom: 12, marginBottom: 4 }}
-            >
-              <div className="field">
-                <span className="label">배경음악·카운트다운</span>
-                <small>기본 배경음악과 카운트다운 음성(5·4·3·2·1)이 자동으로 재생돼요</small>
-              </div>
-            </div>
+            <BuilderAudioCloud
+              musicId={skinOptions.musicId}
+              voicePackId={skinOptions.voicePackId}
+              onChange={(next) =>
+                setSkinOptions((prev) => {
+                  const copy = { ...prev };
+                  if (next.musicId !== undefined) {
+                    if (next.musicId) copy.musicId = next.musicId;
+                    else delete copy.musicId;
+                  }
+                  if (next.voicePackId !== undefined) {
+                    if (next.voicePackId) copy.voicePackId = next.voicePackId;
+                    else delete copy.voicePackId;
+                  }
+                  return copy;
+                })
+              }
+            />
           )}
           {current ? (
             <>

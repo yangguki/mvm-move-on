@@ -1,4 +1,7 @@
 import {
+  countdownCueKey,
+  defaultBgmUrl,
+  defaultCountdownUrl,
   pickDefaultAudioExt,
   resolveBgmUrl,
   resolveCountdownCueUrl,
@@ -25,6 +28,7 @@ export class PlaybackAudio {
   private skin: AudioSkin | undefined;
   private bgm: HTMLAudioElement | null = null;
   private bgmUrl = "";
+  private bgmFellBack = false;
   private active = false;
   private paused = false;
   private blocked = false;
@@ -58,11 +62,43 @@ export class PlaybackAudio {
       el.dataset.mvnBgm = "1";
       el.style.display = "none";
       el.src = url;
+      el.addEventListener("error", () => this.fallbackBgm(el));
       document.body.appendChild(el);
       this.bgm = el;
       this.bgmUrl = url;
+      this.bgmFellBack = false;
+    }
+    this.preloadCues();
+    this.playBgm();
+  }
+
+  /** 사용자 지정 음악을 못 불러오면 기본 배경음악으로 대체(한 번만). bgmUrl 은 요청한 url 로 두어 재생성을 막습니다. */
+  private fallbackBgm(el: HTMLAudioElement): void {
+    if (this.bgm !== el || this.bgmFellBack) return;
+    const fallback = defaultBgmUrl(this.base, this.ext);
+    if (this.bgmUrl === fallback) return;
+    this.bgmFellBack = true;
+    try {
+      el.src = fallback;
+      el.load();
+    } catch {
+      /* ignore */
     }
     this.playBgm();
+  }
+
+  /** 카운트다운 5~1 과 go 를 미리 만들어 실패(404 등)를 재생 전에 알아채고 기본 음성으로 바꿉니다. */
+  private preloadCues(): void {
+    for (const left of [5, 4, 3, 2, 1]) {
+      const url = resolveCountdownCueUrl(this.skin, left, this.base, this.ext);
+      if (url) this.getCue(url, this.defaultCue(left));
+    }
+    const go = resolveGoCueUrl(this.skin, this.base, this.ext);
+    if (go) this.getCue(go, defaultCountdownUrl(this.base, "go", this.ext));
+  }
+
+  private defaultCue(left: number): string | null {
+    return countdownCueKey(left) ? defaultCountdownUrl(this.base, String(left) as "1" | "2" | "3" | "4" | "5", this.ext) : null;
   }
 
   setPaused(paused: boolean): void {
@@ -80,14 +116,14 @@ export class PlaybackAudio {
     const url = resolveCountdownCueUrl(this.skin, left, this.base, this.ext);
     if (!url) return;
     this.spokenKey = key;
-    this.playCue(url);
+    this.playCue(url, this.defaultCue(left));
   }
 
   /** 운동 시작 신호 */
   go(): void {
     if (!this.active || this.paused) return;
     const url = resolveGoCueUrl(this.skin, this.base, this.ext);
-    if (url) this.playCue(url);
+    if (url) this.playCue(url, defaultCountdownUrl(this.base, "go", this.ext));
   }
 
   stop(): void {
@@ -116,7 +152,12 @@ export class PlaybackAudio {
           this.blocked = false;
           this.unbindUnlock();
         },
-        () => {
+        (err: unknown) => {
+          if ((err as { name?: string } | null)?.name === "NotSupportedError") {
+            // 음원을 열 수 없음(404/형식 오류): 기본 배경음악으로 대체
+            this.fallbackBgm(el);
+            return;
+          }
           // 자동재생 정책에 막힘: 다음 사용자 입력에서 재시도
           this.blocked = true;
           this.bindUnlock();
@@ -125,15 +166,38 @@ export class PlaybackAudio {
     }
   }
 
-  private playCue(url: string): void {
+  private getCue(url: string, fallbackUrl: string | null): HTMLAudioElement {
+    let a = this.cueCache.get(url);
+    if (a) return a;
+    a = new Audio(url);
+    a.preload = "auto";
+    a.volume = CUE_VOLUME;
+    this.cueCache.set(url, a);
+    if (fallbackUrl && fallbackUrl !== url) {
+      const failed = a;
+      failed.addEventListener("error", () => {
+        // 사용자 지정 음성을 못 불러오면 그 번호의 기본 음성으로 대체하고, 이후에도 기본 음성을 씁니다.
+        if (this.cueCache.get(url) !== failed) return;
+        const fb = this.getCue(fallbackUrl, null);
+        this.cueCache.set(url, fb);
+        if (failed.dataset.wantPlay === "1" && this.active && !this.paused) {
+          try {
+            fb.currentTime = 0;
+            const p = fb.play();
+            if (p && typeof p.catch === "function") p.catch(() => {});
+          } catch {
+            /* ignore */
+          }
+        }
+      });
+    }
+    return a;
+  }
+
+  private playCue(url: string, fallbackUrl: string | null = null): void {
     try {
-      let a = this.cueCache.get(url);
-      if (!a) {
-        a = new Audio(url);
-        a.preload = "auto";
-        a.volume = CUE_VOLUME;
-        this.cueCache.set(url, a);
-      }
+      const a = this.getCue(url, fallbackUrl);
+      a.dataset.wantPlay = "1";
       a.currentTime = 0;
       const p = a.play();
       if (p && typeof p.catch === "function") p.catch(() => {});

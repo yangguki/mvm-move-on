@@ -40,7 +40,7 @@ describe("default audio", () => {
     assert.equal(resolveCountdownCueUrl(undefined, 3, "/player/", "mp3"), "/player/audio/countdown/3.mp3");
   });
 
-  it("voice pack cues win; missing cue falls back to default; go only without pack", () => {
+  it("voice pack cues win; missing cue falls back to default for that number only; go from pack or default", () => {
     const pack = {
       id: "v",
       name: "v",
@@ -48,8 +48,31 @@ describe("default audio", () => {
     };
     assert.equal(resolveCountdownCueUrl({ voicePack: pack }, 3, "/", "mp3"), "/v/3.mp3");
     assert.equal(resolveCountdownCueUrl({ voicePack: pack }, 2, "/", "mp3"), "/audio/countdown/2.mp3");
-    assert.equal(resolveGoCueUrl({ voicePack: pack }, "/", "mp3"), null);
+    assert.equal(resolveCountdownCueUrl({ voicePack: pack }, 1, "/player/", "ogg"), "/player/audio/countdown/1.ogg");
+    // 팩에 go 가 없으면 기본 go
+    assert.equal(resolveGoCueUrl({ voicePack: pack }, "/", "mp3"), "/audio/countdown/go.mp3");
     assert.equal(resolveGoCueUrl(undefined, "/player/", "ogg"), "/player/audio/countdown/go.ogg");
+  });
+
+  it("pack go cue wins over the default go; blank url is ignored", () => {
+    const go = { id: "g", name: "g", url: " https://cdn/x/go.mp3 ", durationSec: 1 };
+    assert.equal(resolveGoCueUrl({ voicePack: { id: "v", name: "v", cues: { go } } }, "/", "mp3"), "https://cdn/x/go.mp3");
+    const blank = { ...go, url: "  " };
+    assert.equal(resolveGoCueUrl({ voicePack: { id: "v", name: "v", cues: { go: blank } } }, "/", "mp3"), "/audio/countdown/go.mp3");
+  });
+
+  it("partial cloud pack (5, 3, go set): numbers 4/2/1 use default voice", () => {
+    const c = (id) => ({ id, name: id, url: `https://cdn/${id}.mp3`, durationSec: 1 });
+    const skin = { voicePack: { id: "v", name: "v", cues: { countdown5: c("c5"), countdown3: c("c3"), go: c("g") } } };
+    const urls = [5, 4, 3, 2, 1].map((n) => resolveCountdownCueUrl(skin, n, "/", "mp3"));
+    assert.deepEqual(urls, [
+      "https://cdn/c5.mp3",
+      "/audio/countdown/4.mp3",
+      "https://cdn/c3.mp3",
+      "/audio/countdown/2.mp3",
+      "/audio/countdown/1.mp3",
+    ]);
+    assert.equal(resolveGoCueUrl(skin, "/", "mp3"), "https://cdn/g.mp3");
   });
 
   it("default countdown voice only on exercise steps", () => {

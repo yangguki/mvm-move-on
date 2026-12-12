@@ -30,6 +30,7 @@ import {
   type ProgramDbRow,
 } from "../programs-helpers";
 import { findSkinByIdOrSlug } from "../skins-helpers";
+import { resolveCloudSkinAudio } from "../audio-publish";
 
 async function skinMetaMapForPrograms(db: D1Database, rows: ProgramDbRow[]): Promise<Map<string, SkinPublishMeta>> {
   const skinSlugs = [
@@ -238,7 +239,9 @@ export async function handleProgramPublish(_request: Request, env: CloudEnv, id:
   } catch (error) {
     return nestError(error instanceof Error ? error.message : "프로그램 draft가 올바르지 않아요", 400);
   }
-  const snapshot: PublishedSnapshot = { ...base, videos };
+  // 게시 시점에만 오디오 id 를 url 로 풀어 스냅샷에 넣습니다(draft 는 그대로).
+  const resolvedSkin = await resolveCloudSkinAudio(env.DB, base.skin);
+  const snapshot: PublishedSnapshot = { ...base, skin: resolvedSkin, videos };
   const versionId = crypto.randomUUID();
   const now = new Date().toISOString();
   const snapshotJson = stringifyJsonColumn(snapshot);

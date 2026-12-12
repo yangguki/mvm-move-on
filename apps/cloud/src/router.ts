@@ -57,6 +57,23 @@ import {
   handleVideoBucketRegister,
 } from "./routes/video-r2";
 import { handleFolderCreate, handleFolderDelete, handleVideoBrowse } from "./routes/folders";
+import {
+  handleAudioDelete,
+  handleAudioGet,
+  handleAudioList,
+  handleAudioUpdate,
+  handleAudioUpload,
+} from "./routes/audio";
+import {
+  handleVoicePackCreate,
+  handleVoicePackCueClear,
+  handleVoicePackCueSet,
+  handleVoicePackCuesPatch,
+  handleVoicePackDelete,
+  handleVoicePackGet,
+  handleVoicePackUpdate,
+  handleVoicePacksList,
+} from "./routes/voice-packs";
 
 export type RouteHandler = (
   request: Request,
@@ -98,6 +115,19 @@ const HANDLERS: Record<string, RouteHandler> = {
   "videos-detail": (_req, env, _path, params) => handleVideoGet(_req, env, params.id!),
   "videos-update": (req, env, _path, params) => handleVideoUpdate(req, env, params.id!),
   "videos-delete": (_req, env, _path, params) => handleVideoDelete(_req, env, params.id!),
+  "audio-list": (req, env) => handleAudioList(req, env),
+  "audio-upload": (req, env) => handleAudioUpload(req, env),
+  "audio-detail": (_req, env, _path, params) => handleAudioGet(_req, env, params.id!),
+  "audio-update": (req, env, _path, params) => handleAudioUpdate(req, env, params.id!),
+  "audio-delete": (_req, env, _path, params) => handleAudioDelete(_req, env, params.id!),
+  "voice-packs-list": (_req, env) => handleVoicePacksList(_req, env),
+  "voice-packs-create": (req, env) => handleVoicePackCreate(req, env),
+  "voice-packs-detail": (_req, env, _path, params) => handleVoicePackGet(_req, env, params.id!),
+  "voice-packs-update": (req, env, _path, params) => handleVoicePackUpdate(req, env, params.id!),
+  "voice-packs-cues-patch": (req, env, _path, params) => handleVoicePackCuesPatch(req, env, params.id!),
+  "voice-packs-cue-set": (req, env, _path, params) => handleVoicePackCueSet(req, env, params.id!, params.cue!),
+  "voice-packs-cue-clear": (_req, env, _path, params) => handleVoicePackCueClear(_req, env, params.id!, params.cue!),
+  "voice-packs-delete": (_req, env, _path, params) => handleVoicePackDelete(_req, env, params.id!),
   "programs-list": (_req, env) => handleProgramsList(_req, env),
   "programs-create": (req, env) => handleProgramCreate(req, env),
   "programs-detail": (_req, env, _path, params) => handleProgramGet(_req, env, params.id!),

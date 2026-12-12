@@ -21,12 +21,13 @@ export type ResolvedAudioRef = {
   mimeType?: string;
 };
 
-export type VoiceCueKey = "countdown5" | "countdown4" | "countdown3" | "countdown2" | "countdown1" | "restStart" | "rest10" | "rest30" | "rest60";
+export type VoiceCueKey = "countdown5" | "countdown4" | "countdown3" | "countdown2" | "countdown1" | "restStart" | "rest10" | "rest30" | "rest60" | "go";
 
 export type ResolvedVoicePack = {
   id: string;
   name: string;
-  cues: Record<VoiceCueKey, ResolvedAudioRef>;
+  /** 없는 cue 는 생략될 수 있습니다(클라우드 음성 팩은 일부 cue 만 가질 수 있음). */
+  cues: Partial<Record<VoiceCueKey, ResolvedAudioRef>>;
 };
 
 export type SkinKind = "tokens" | "html";

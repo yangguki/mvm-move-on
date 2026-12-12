@@ -71,13 +71,14 @@ export function resolveCountdownCueUrl(
   return defaultCountdownUrl(base, String(left) as "1" | "2" | "3" | "4" | "5", ext);
 }
 
-/** 시작 신호("go"). 프로그램에 음성 팩이 지정돼 있으면 기본 go는 쓰지 않습니다. */
+/** 시작 신호("go"). 음성 팩에 go cue 가 있으면 그것, 없으면(팩 없음 포함) 기본 go. */
 export function resolveGoCueUrl(
   skin: Pick<ProgramSkin, "voicePack"> | undefined,
   base: string,
   ext: DefaultAudioExt,
 ): string | null {
-  if (skin?.voicePack) return null;
+  const explicit = skin?.voicePack?.cues?.go?.url?.trim();
+  if (explicit) return explicit;
   return defaultCountdownUrl(base, "go", ext);
 }
 

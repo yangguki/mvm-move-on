@@ -24,7 +24,12 @@ export function draftRepublishContentDiffPaths(
   const draftKind = draft.skin.kind ?? undefined;
   const pubKind = published.skin.kind ?? undefined;
   if (draftKind !== pubKind) paths.push("skin.kind");
-  for (const key of Object.keys(draft.skin.options) as (keyof SkinOptions)[]) {
+  // draft 에서 지운 키(예: musicId)도 잡도록 양쪽 키의 합집합을 봅니다.
+  const optionKeys = new Set<keyof SkinOptions>([
+    ...(Object.keys(draft.skin.options ?? {}) as (keyof SkinOptions)[]),
+    ...(Object.keys(published.skin.options ?? {}) as (keyof SkinOptions)[]),
+  ]);
+  for (const key of optionKeys) {
     if (!deepEqual(draft.skin.options[key], published.skin.options[key])) {
       paths.push(`skin.options.${String(key)}`);
     }

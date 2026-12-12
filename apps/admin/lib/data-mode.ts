@@ -15,7 +15,7 @@ export function apiBaseUrl(): string {
 }
 
 /** Direct URL access to these paths (and nested paths) is blocked in cloud mode. */
-export const CLOUD_HIDDEN_NAV_PATHS = ["/audio", "/accounts"] as const;
+export const CLOUD_HIDDEN_NAV_PATHS = ["/accounts"] as const;
 
 export const CLOUD_HIDDEN_NAV_NOTICE_KEY = "mvn-cloud-hidden-nav-notice";
 
