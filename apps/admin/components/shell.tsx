@@ -10,6 +10,7 @@ import {
   isNavHiddenInCloud,
   isPathHiddenInCloud,
 } from "@/lib/data-mode";
+import { AUDIO_CUSTOM_ENABLED } from "@mvn/shared";
 import {
   Bell,
   ChevronRight,
@@ -38,6 +39,11 @@ type NavLink = {
   alert?: boolean;
 };
 
+/** 사용자 지정 오디오 기능이 꺼져 있으면 오디오 메뉴를 숨깁니다(페이지·라우트는 그대로). */
+function isAudioNavHidden(href: string): boolean {
+  return !AUDIO_CUSTOM_ENABLED && (href === "/audio" || href.startsWith("/audio/"));
+}
+
 type NavEntry = { label: string } | NavLink;
 
 function nav(counts: { offline: number; stores: number; programs: number }): NavEntry[] {
@@ -54,7 +60,7 @@ function nav(counts: { offline: number; stores: number; programs: number }): Nav
     { label: "설정" },
     { href: "/accounts", label: "계정 · 권한", icon: Users },
   ];
-  return entries.filter((entry) => !("href" in entry) || !isNavHiddenInCloud(entry.href));
+  return entries.filter((entry) => !("href" in entry) || (!isNavHiddenInCloud(entry.href) && !isAudioNavHidden(entry.href)));
 }
 
 function railLinks(): Array<NavLink | "sep"> {
@@ -70,7 +76,7 @@ function railLinks(): Array<NavLink | "sep"> {
     "sep",
     { href: "/accounts", label: "계정 · 권한", icon: Users },
   ];
-  return items.filter((entry) => entry === "sep" || !isNavHiddenInCloud(entry.href));
+  return items.filter((entry) => entry === "sep" || (!isNavHiddenInCloud(entry.href) && !isAudioNavHidden(entry.href)));
 }
 
 function tabs(offline: number): Array<NavLink & { badge?: string }> {
@@ -253,7 +259,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
       <nav className="tabbar" aria-label="모바일 메뉴">
         {tabs(counts.offline).map((tab) => {
           const Icon = tab.icon;
-          const moreHrefs = ["/stores", "/videos", "/audio", "/accounts"].filter((href) => !isNavHiddenInCloud(href));
+          const moreHrefs = ["/stores", "/videos", "/audio", "/accounts"].filter((href) => !isNavHiddenInCloud(href) && !isAudioNavHidden(href));
           const on = tab.href === "/stores" ? moreHrefs.some((href) => isOn(pathname, href)) : isOn(pathname, tab.href);
           return (
             <Link key={tab.label} href={tab.href} className={on ? "on" : undefined} aria-current={on ? "page" : undefined}>

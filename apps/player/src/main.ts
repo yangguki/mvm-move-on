@@ -1,4 +1,4 @@
-import { presentPlayerProgramSnapshot, type PlayItem, type PublishedSnapshot } from "@mvn/shared";
+import { AUDIO_CUSTOM_ENABLED, presentPlayerProgramSnapshot, type PlayItem, type PublishedSnapshot } from "@mvn/shared";
 import { attachLegacyNextVideo } from "./legacy-next-video";
 import {
   isCloudDataMode,
@@ -265,9 +265,9 @@ function stripAudioForCloud<T extends ProgramDetail>(program: T): T {
     music?: { url?: string };
     voicePack?: { cues?: Record<string, { url?: string } | undefined> };
   };
-  if (!skin.music?.url?.trim()) delete skin.music;
+  if (!AUDIO_CUSTOM_ENABLED || !skin.music?.url?.trim()) delete skin.music;
   const hasCue = Object.values(skin.voicePack?.cues ?? {}).some((cue) => !!cue?.url?.trim());
-  if (!hasCue) delete skin.voicePack;
+  if (!AUDIO_CUSTOM_ENABLED || !hasCue) delete skin.voicePack;
   return { ...program, skin };
 }
 

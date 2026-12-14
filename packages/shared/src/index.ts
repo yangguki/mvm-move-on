@@ -17,3 +17,4 @@ export * from "./player-play-step-nav";
 export * from "./video-name";
 export * from "./video-folders";
 export * from "./legacy-next-video";
+export * from "./audio-flags";

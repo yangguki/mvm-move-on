@@ -52,6 +52,7 @@ import {
   isYouTubeUrl,
   parseYouTubeVideoId,
   resolveExternalVideoThumbnail,
+  AUDIO_CUSTOM_ENABLED,
 } from "@mvn/shared";
 import { ApiError, api } from "@/lib/api";
 import { isCloudDataMode } from "@/lib/data-mode";
@@ -1970,7 +1971,7 @@ export function BuilderScreen({
               </small>
             </div>
           </div>
-          {!isCloudDataMode() ? (
+          {!AUDIO_CUSTOM_ENABLED ? null : !isCloudDataMode() ? (
             <div className="insp-body" style={{ borderBottom: "1px solid var(--border, #e5e7eb)", paddingBottom: 12, marginBottom: 4 }}>
               <div className="field">
                 <span className="label">배경음악</span>
