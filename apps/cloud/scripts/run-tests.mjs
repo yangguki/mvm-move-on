@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const testDir = path.join(root, "test");
-const BUNDLED = new Set(["audio-publish.test.mjs"]);
+const BUNDLED = new Set(["audio-publish.test.mjs", "store-programs.test.mjs", "player-store-programs.test.mjs"]);
 
 const all = readdirSync(testDir).filter((f) => f.endsWith(".test.mjs"));
 const plain = all.filter((f) => !BUNDLED.has(f)).map((f) => path.join("test", f));

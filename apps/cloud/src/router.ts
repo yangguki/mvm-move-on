@@ -16,6 +16,7 @@ import {
 } from "./routes/player";
 import { handleDashboard } from "./routes/dashboard";
 import { handleStoreCreate, handleStoreDelete, handleStoresList, handleStoreUpdate } from "./routes/stores";
+import { handleStoreProgramsGet, handleStoreProgramsPut } from "./routes/store-programs";
 import {
   handleScreenCreate,
   handleScreenDelete,
@@ -139,6 +140,8 @@ const HANDLERS: Record<string, RouteHandler> = {
   "stores-create": (req, env) => handleStoreCreate(req, env),
   "stores-update": (req, env, _path, params) => handleStoreUpdate(req, env, params.id!),
   "stores-delete": (req, env, _path, params) => handleStoreDelete(req, env, params.id!),
+  "store-programs-get": (req, env, _path, params) => handleStoreProgramsGet(req, env, params.id!),
+  "store-programs-put": (req, env, _path, params) => handleStoreProgramsPut(req, env, params.id!),
   "devices-list": (req, env) => handleDevicesList(req, env),
   "devices-update": (req, env, _path, params) => handleDeviceUpdate(req, env, params.id!),
   "devices-delete": (req, env, _path, params) => handleDeviceDelete(req, env, params.id!),

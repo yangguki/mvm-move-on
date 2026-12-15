@@ -284,9 +284,31 @@ export async function handleProgramVersions(_request: Request, env: CloudEnv, id
 export async function handleProgramDelete(_request: Request, env: CloudEnv, id: string): Promise<Response> {
   const current = await loadProgram(env.DB, id);
   if (!current) return nestError("프로그램을 찾을 수 없어요", 404);
-  const storeRow = await first<{ n: number }>(env.DB, `SELECT COUNT(*) AS n FROM stores WHERE program_id = ?`, id);
+  // 지점에 설정된 프로그램(store_programs, 숨김 포함)이면 삭제 불가. 호환용 stores.program_id 도 함께 본다.
+  const storeRow = await first<{ n: number }>(
+    env.DB,
+    `SELECT (SELECT COUNT(*) FROM stores WHERE program_id = ?) + (SELECT COUNT(*) FROM store_programs WHERE program_id = ?) AS n`,
+    id,
+    id,
+  );
   const blocked = programDeleteBlockedMessage(Number(storeRow?.n ?? 0));
-  if (blocked) return nestConflict({ message: blocked });
+  if (blocked) {
+    // 이 프로그램이 설정된 지점 이름(숨김 포함, 호환용 stores.program_id 포함)
+    const storeNames = (
+      await query<{ name: string }>(
+        env.DB,
+        `SELECT name FROM stores
+          WHERE program_id = ? OR id IN (SELECT store_id FROM store_programs WHERE program_id = ?)
+          ORDER BY name ASC`,
+        id,
+        id,
+      )
+    ).map((row) => row.name);
+    const message = storeNames.length
+      ? `지점에 설정된 프로그램은 삭제할 수 없어요 (지점: ${storeNames.join(", ")}). 먼저 해당 지점에서 프로그램 노출을 해제하세요.`
+      : blocked;
+    return nestConflict({ message, stores: storeNames });
+  }
   await run(env.DB, `DELETE FROM program_versions WHERE program_id = ?`, id);
   await run(env.DB, `DELETE FROM programs WHERE id = ?`, id);
   return json({ ok: true });

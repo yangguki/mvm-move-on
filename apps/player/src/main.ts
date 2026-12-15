@@ -5,6 +5,7 @@ import {
   playerApiPrefix,
   PROGRAM_PUBLISH_CHECK_MS,
 } from "./data-mode";
+import { decideListMode, initialFocusIndex, sameProgramList } from "./program-list";
 
 type ScreenName = "pair" | "list" | "play" | "done";
 type Program = {
@@ -47,6 +48,14 @@ let playingPublishedVersion: number | null = null;
 let lastPlayedProgramId: string | null = null;
 let lastPlayedPublishedVersion: number | null = null;
 let programPollTimer: number | null = null;
+/** 클라우드: 사용자가 뒤로가기로 목록에 돌아온 경우, 노출 1개여도 자동 재생하지 않고 목록을 보여 준다. */
+let stayOnListAfterBack = false;
+/** 클라우드: 1개 자동 재생으로 재생 중인지 (목록이 바뀌면 다시 판단) */
+let autoPlayedSingle = false;
+/** 클라우드: 목록에서 마지막으로 포커스한 프로그램 */
+let focusedProgramId: string | null = null;
+let listPollBusy = false;
+const cloudListMode = isCloudDataMode();
 const assetBase = import.meta.env.BASE_URL;
 
 if (isCloudDataMode()) {
@@ -173,6 +182,10 @@ function initPairing() {
         await loadPrograms();
         showScreen("list");
         ensureProgramPoll();
+        if (cloudListMode) {
+          renderPrograms(null);
+          await applyCloudListMode(false);
+        }
       } else if (res.status === "expired") {
         statusEl.textContent = "코드 만료, 재발급 중...";
         requestCode();
@@ -203,48 +216,178 @@ async function loadPrograms() {
   }
 }
 
-function renderPrograms() {
+function listSubtitle(): HTMLElement | null {
+  return screens.list.querySelector<HTMLElement>(".subtitle");
+}
+
+function renderPrograms(preferredId: string | null = null) {
   const list = $("program-list");
   list.innerHTML = "";
   const playBtn = $<HTMLButtonElement>("play-btn");
   if (!programs.length) {
     const empty = document.createElement("p");
     empty.className = "program-empty";
-    empty.textContent = "이 지점에 지정된 프로그램이 없어요";
+    if (cloudListMode) {
+      empty.textContent = "이 지점에 노출된 프로그램이 없어요";
+      const hint = document.createElement("p");
+      hint.className = "program-empty-hint";
+      empty.appendChild(document.createElement("br"));
+      hint.textContent = "관리자에게 문의해 주세요";
+      hint.style.marginTop = "0.5rem";
+      hint.style.color = "#888";
+      empty.appendChild(hint);
+      empty.style.textAlign = "center";
+      empty.style.fontSize = "1.2rem";
+    } else {
+      empty.textContent = "이 지점에 지정된 프로그램이 없어요";
+    }
     list.appendChild(empty);
     playBtn.disabled = true;
+    playBtn.style.display = cloudListMode ? "none" : "";
     selectedProgram = null;
     return;
   }
+  playBtn.style.display = "";
   programs.forEach((prog, idx) => {
     const item = document.createElement("div");
     item.className = "program-item";
     item.tabIndex = 0;
+    item.dataset.programId = prog.id;
     item.innerHTML = `
       <div class="program-name">${prog.name}</div>
       <div class="program-meta">v${prog.publishedVersion} · ${new Date(prog.publishedAt).toLocaleString("ko-KR")}</div>
     `;
     item.addEventListener("click", () => selectProgram(prog, item));
+    item.addEventListener("focus", () => {
+      focusedProgramId = prog.id;
+      if (cloudListMode) {
+        selectProgram(prog, item);
+        item.scrollIntoView({ block: "nearest" });
+      }
+    });
     item.addEventListener("keydown", (e) => {
       if (e.key === "Enter" || e.key === " ") {
         e.preventDefault();
         selectProgram(prog, item);
+        if (cloudListMode) void startPlay();
       }
       if (e.key === "ArrowDown" && idx < programs.length - 1) {
+        e.preventDefault();
         (list.children[idx + 1] as HTMLElement).focus();
       }
       if (e.key === "ArrowUp" && idx > 0) {
+        e.preventDefault();
         (list.children[idx - 1] as HTMLElement).focus();
       }
     });
     list.appendChild(item);
   });
   if (programs.length) {
-    selectProgram(programs[0], list.children[0] as HTMLElement);
-    (list.children[0] as HTMLElement).focus();
+    const focusIdx = cloudListMode
+      ? Math.max(0, initialFocusIndex(programs.map((p) => p.id), preferredId, lastPlayedProgramId))
+      : 0;
+    const el = list.children[focusIdx] as HTMLElement;
+    selectProgram(programs[focusIdx]!, el);
+    if (currentScreen === "list" || !cloudListMode) {
+      el.focus();
+      if (cloudListMode) el.scrollIntoView({ block: "nearest" });
+    }
   }
 
   playBtn.addEventListener("click", () => void startPlay());
+}
+
+/** 클라우드: 목록 화면이 보일 때 선택 항목(없으면 처음 포커스 규칙)에 포커스를 둔다. */
+function focusCurrentListItem() {
+  if (currentScreen !== "list" || programs.length < 1) return;
+  const list = $("program-list");
+  const idx = Math.max(0, initialFocusIndex(programs.map((p) => p.id), focusedProgramId ?? selectedProgram?.id ?? null, lastPlayedProgramId));
+  const el = list.children[idx] as HTMLElement | undefined;
+  if (!el || !el.classList.contains("program-item")) return;
+  el.focus();
+  el.scrollIntoView({ block: "nearest" });
+}
+
+/** 클라우드: 목록 화면 진입/갱신 뒤 노출 개수에 따라 안내·자동 재생·목록을 정한다. */
+async function applyCloudListMode(fromBack: boolean) {
+  if (!cloudListMode) return;
+  const mode = decideListMode(programs.length);
+  const subtitle = listSubtitle();
+  if (mode === "guidance") {
+    autoPlayedSingle = false;
+    if (subtitle) subtitle.textContent = "프로그램이 준비되면 자동으로 표시돼요";
+    return;
+  }
+  if (subtitle) subtitle.textContent = "재생할 프로그램을 선택하세요";
+  focusCurrentListItem();
+  if (mode === "autoplay" && !(fromBack || stayOnListAfterBack) && currentScreen === "list") {
+    selectedProgram = programs[0]!;
+    autoPlayedSingle = true;
+    await startPlay();
+    return;
+  }
+  autoPlayedSingle = false;
+}
+
+/** 클라우드: 목록을 다시 불러온다. 내용이 바뀐 경우에만 다시 그린다. */
+async function refreshCloudPrograms(opts: { enter?: boolean; fromBack?: boolean } = {}): Promise<void> {
+  if (!cloudListMode || listPollBusy) return;
+  listPollBusy = true;
+  try {
+    let items: Program[];
+    try {
+      items = (await api<{ items: Program[] }>("/programs")).items;
+    } catch (err) {
+      if (err instanceof PlayerApiError && err.status === 401) return;
+      return; // 일시적 오류는 화면 유지
+    }
+    const changed = !sameProgramList(programs, items);
+    const prevFocus = focusedProgramId ?? selectedProgram?.id ?? null;
+    if (changed) {
+      programs = items;
+      if (opts.enter) focusedProgramId = null;
+      renderPrograms(opts.enter ? null : prevFocus);
+    } else if (opts.enter && currentScreen === "list" && programs.length > 1) {
+      renderPrograms(null);
+    }
+    if (currentScreen === "list") {
+      if (changed) stayOnListAfterBack = !!opts.fromBack && programs.length === 1;
+      await applyCloudListMode(!!opts.fromBack);
+    } else if (changed && (currentScreen === "play" || currentScreen === "done")) {
+      const tracked = currentScreen === "play" ? playingProgramId : lastPlayedProgramId;
+      if (tracked && !programs.some((p) => p.id === tracked)) {
+        await leaveToListBecauseRemoved();
+      } else if (autoPlayedSingle && programs.length !== 1) {
+        // 자동 재생 중이던 1개 구성이 바뀌면(여러 개/0개) 목록 기준으로 다시 정한다.
+        await leaveToListBecauseRemoved();
+      }
+    }
+  } finally {
+    listPollBusy = false;
+  }
+}
+
+/** 재생/완료 중이던 프로그램이 노출에서 빠졌을 때: 재생을 멈추고 목록 기준으로 다시 정한다. */
+async function leaveToListBecauseRemoved() {
+  cleanup();
+  hideError();
+  autoPlayedSingle = false;
+  stayOnListAfterBack = false;
+  showScreen("list");
+  renderPrograms(null);
+  await applyCloudListMode(false);
+}
+
+/** 목록 화면으로 돌아가며 목록을 새로 불러온다(클라우드). */
+async function returnToList(fromBack: boolean) {
+  showScreen("list");
+  if (!cloudListMode) {
+    (document.querySelector(".program-item") as HTMLElement | null)?.focus();
+    return;
+  }
+  if (fromBack && programs.length === 1) stayOnListAfterBack = true;
+  renderPrograms(null);
+  await refreshCloudPrograms({ enter: true, fromBack });
 }
 
 function selectProgram(prog: Program, el: HTMLElement) {
@@ -338,6 +481,14 @@ function applyProgramUpdate(detail: ProgramDetail) {
 }
 
 async function pollTrackedProgramVersion() {
+  if (cloudListMode && currentScreen === "list") {
+    await refreshCloudPrograms();
+    return;
+  }
+  if (cloudListMode && (currentScreen === "play" || currentScreen === "done")) {
+    await refreshCloudPrograms();
+    if (currentScreen !== "play" && currentScreen !== "done") return;
+  }
   if (currentScreen === "list" && !pollTarget()) {
     try {
       await api<{ items: Program[] }>("/programs");
@@ -354,6 +505,11 @@ async function pollTrackedProgramVersion() {
     await onTrackedProgramRepublished(detail);
   } catch (err) {
     if (err instanceof PlayerApiError && err.status === 401) return;
+    if (cloudListMode && err instanceof PlayerApiError && err.status === 404) {
+      // 노출에서 빠진 프로그램
+      await leaveToListBecauseRemoved();
+      return;
+    }
     // keep UI on transient errors
   }
 }
@@ -399,6 +555,10 @@ async function startPlay() {
     beginPlayWithDetail(detail);
   } catch (err) {
     if (err instanceof PlayerApiError && err.status === 401) return;
+    if (cloudListMode && err instanceof PlayerApiError && err.status === 404) {
+      await leaveToListBecauseRemoved();
+      return;
+    }
     showError(err instanceof Error ? err.message : "프로그램 불러오기 실패");
   } finally {
     showLoading(false);
@@ -504,13 +664,12 @@ function handleKeydown(e: KeyboardEvent) {
     if (e.key === "Escape" || e.key === "GoBack" || e.keyCode === 10009) {
       e.preventDefault();
       cleanup();
-      showScreen("list");
+      void returnToList(true);
     }
   }
   if (currentScreen === "done" && (e.key === "Enter" || e.keyCode === 13)) {
     e.preventDefault();
-    showScreen("list");
-    (document.querySelector(".program-item") as HTMLElement)?.focus();
+    void returnToList(true);
   }
 }
 
@@ -526,6 +685,10 @@ function init() {
       .then(() => {
         showScreen("list");
         ensureProgramPoll();
+        if (cloudListMode) {
+          renderPrograms(null);
+          void applyCloudListMode(false);
+        }
       })
       .catch((err) => {
         if (err instanceof PlayerApiError && err.status === 401) return;
@@ -542,8 +705,7 @@ function init() {
   }
 
   $("back-btn").addEventListener("click", () => {
-    showScreen("list");
-    (document.querySelector(".program-item") as HTMLElement)?.focus();
+    void returnToList(true);
   });
 
   $("retry-btn").addEventListener("click", () => {

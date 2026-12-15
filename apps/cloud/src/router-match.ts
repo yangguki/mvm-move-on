@@ -133,6 +133,20 @@ const DYNAMIC_ROUTES: RouteDef[] = [
     paramNames: ["id"],
   },
   {
+    method: "GET",
+    pattern: /^\/api\/admin\/v1\/stores\/([^/]+)\/programs$/,
+    auth: "admin",
+    name: "store-programs-get",
+    paramNames: ["id"],
+  },
+  {
+    method: "PUT",
+    pattern: /^\/api\/admin\/v1\/stores\/([^/]+)\/programs$/,
+    auth: "admin",
+    name: "store-programs-put",
+    paramNames: ["id"],
+  },
+  {
     method: "PATCH",
     pattern: /^\/api\/admin\/v1\/stores\/([^/]+)$/,
     auth: "admin",

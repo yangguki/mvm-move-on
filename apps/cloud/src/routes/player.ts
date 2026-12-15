@@ -7,7 +7,7 @@ import { isUniqueViolation, PAIRING_TTL_MS, randomPairingCode } from "../pairing
 import {
   handlePlayerProgramsList,
   requirePlayerDevice,
-  storeAssignedPublishedProgramId,
+  storeExposedPublishedPrograms,
 } from "./player-device";
 
 export { handlePlayerProgramsList };
@@ -62,8 +62,8 @@ export async function handlePlayerCodeStatus(_request: Request, env: CloudEnv, c
 export async function handlePlayerProgramDetail(request: Request, env: CloudEnv, id: string): Promise<Response> {
   const auth = await requirePlayerDevice(request, env);
   if (auth instanceof Response) return auth;
-  const assignedId = await storeAssignedPublishedProgramId(env, auth.storeId);
-  if (!assignedId || assignedId !== id) {
+  const exposed = await storeExposedPublishedPrograms(env, auth.storeId);
+  if (!exposed.some((prog) => prog.id === id)) {
     return nestError("발행된 프로그램을 찾을 수 없어요", 404);
   }
   const program = await first<{ id: string; name: string; published_version: number | null; updated_at: string }>(

@@ -1,5 +1,5 @@
 import { readDeviceTokenHeader, verifyDeviceToken } from "../auth/device-token";
-import { first, run } from "../db";
+import { first, query, run } from "../db";
 import type { CloudEnv } from "../env";
 import { json, nestError } from "../http";
 
@@ -47,6 +47,41 @@ export async function storeAssignedPublishedProgramId(env: CloudEnv, storeId: st
   return store.program_id;
 }
 
+export type PlayerProgramRow = { id: string; name: string; published_version: number; updated_at: string };
+
+/**
+ * 이 지점의 TV 에 보여 줄 게시 프로그램 목록.
+ * - store_programs 행이 하나라도 있으면(숨김 포함): 노출(is_visible=1) 중 게시된 프로그램만, sort_order 오름차순(같으면 이름 오름차순).
+ *   행이 모두 숨김이면 빈 목록(예전 방식으로 돌아가지 않음).
+ * - store_programs 행이 하나도 없을 때만 예전 방식: stores.program_id 의 게시 프로그램 1개, 없으면 빈 목록.
+ */
+export async function storeExposedPublishedPrograms(env: CloudEnv, storeId: string): Promise<PlayerProgramRow[]> {
+  const count = await first<{ n: number }>(
+    env.DB,
+    `SELECT COUNT(*) AS n FROM store_programs WHERE store_id = ?`,
+    storeId,
+  );
+  if ((count?.n ?? 0) > 0) {
+    return query<PlayerProgramRow>(
+      env.DB,
+      `SELECT p.id, p.name, p.published_version, p.updated_at
+         FROM store_programs sp
+         INNER JOIN programs p ON p.id = sp.program_id
+        WHERE sp.store_id = ? AND sp.is_visible = 1 AND p.published_version IS NOT NULL
+        ORDER BY sp.sort_order ASC, p.name ASC`,
+      storeId,
+    );
+  }
+  const assignedId = await storeAssignedPublishedProgramId(env, storeId);
+  if (!assignedId) return [];
+  const prog = await first<PlayerProgramRow>(
+    env.DB,
+    `SELECT id, name, published_version, updated_at FROM programs WHERE id = ? AND published_version IS NOT NULL`,
+    assignedId,
+  );
+  return prog ? [prog] : [];
+}
+
 export async function playerProgramListEntry(
   env: CloudEnv,
   prog: { id: string; name: string; published_version: number; updated_at: string },
@@ -68,14 +103,8 @@ export async function playerProgramListEntry(
 export async function handlePlayerProgramsList(request: Request, env: CloudEnv): Promise<Response> {
   const auth = await requirePlayerDevice(request, env);
   if (auth instanceof Response) return auth;
-  const assignedId = await storeAssignedPublishedProgramId(env, auth.storeId);
-  if (!assignedId) return json({ items: [] });
-  const prog = await first<{ id: string; name: string; published_version: number; updated_at: string }>(
-    env.DB,
-    `SELECT id, name, published_version, updated_at FROM programs WHERE id = ? AND published_version IS NOT NULL`,
-    assignedId,
-  );
-  if (!prog) return json({ items: [] });
-  const items = [await playerProgramListEntry(env, prog)];
+  const programs = await storeExposedPublishedPrograms(env, auth.storeId);
+  const items = [];
+  for (const prog of programs) items.push(await playerProgramListEntry(env, prog));
   return json({ items });
 }

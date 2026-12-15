@@ -10,6 +10,9 @@ import {
 } from "@mvn/shared";
 import { TvApproveForm } from "@/components/tv-approve-form";
 import { ApiError, api } from "@/lib/api";
+import { isCloudDataMode } from "@/lib/data-mode";
+import { StoreProgramsChecklist } from "./store-programs-checklist";
+import { loadStorePrograms, saveStorePrograms, type StoreProgramItem } from "./store-programs-cloud";
 
 type Store = {
   id: string;
@@ -22,10 +25,15 @@ type Store = {
   programName: string | null;
   program: { id: string; name: string } | null;
   skin: { name: string; tone: string } | null;
+  exposedCount?: number;
   state: "ok" | "err" | "info" | "neutral";
 };
 
 type Program = { id: string; name: string; publishedVersion: number | null };
+
+function serializePrograms(items: StoreProgramItem[]): string {
+  return JSON.stringify(items.map((item) => [item.programId, item.isVisible]));
+}
 
 const LABEL = { ok: "정상", err: "확인 필요", info: "일부 오프라인", neutral: "대기" };
 
@@ -45,6 +53,11 @@ export function StoresScreen() {
   const [deleteStore, setDeleteStore] = useState<Store | null>(null);
   const [deleteNameInput, setDeleteNameInput] = useState("");
   const [deleteError, setDeleteError] = useState("");
+  const cloudMode = isCloudDataMode();
+  const [programItems, setProgramItems] = useState<StoreProgramItem[]>([]);
+  const [programItemsInitial, setProgramItemsInitial] = useState("");
+  const [programItemsLoading, setProgramItemsLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const deleteNameRef = useRef<HTMLInputElement | null>(null);
   async function load() {
@@ -60,7 +73,7 @@ export function StoresScreen() {
 
   useEffect(() => {
     void load().catch((caught) => setError(caught instanceof ApiError ? caught.message : "지점을 불러오지 못했어요"));
-    void loadPrograms().catch(() => {});
+    if (!isCloudDataMode()) void loadPrograms().catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -98,6 +111,18 @@ export function StoresScreen() {
     setEditProgramId(store.program?.id ?? null);
     setEditIsActive(store.isActive);
     setMenuOpen(null);
+    if (isCloudDataMode()) {
+      setProgramItems([]);
+      setProgramItemsInitial("");
+      setProgramItemsLoading(true);
+      loadStorePrograms(store.id)
+        .then((list) => {
+          setProgramItems(list);
+          setProgramItemsInitial(serializePrograms(list));
+        })
+        .catch((caught) => setError(caught instanceof ApiError ? caught.message : "지점 프로그램을 불러오지 못했어요"))
+        .finally(() => setProgramItemsLoading(false));
+    }
   }
 
   async function saveEdit(event: FormEvent) {
@@ -112,14 +137,29 @@ export function StoresScreen() {
         isActive: editIsActive,
       };
       if (programChanged) payload.programId = editProgramId;
-      await api(`/admin/v1/stores/${editStore.id}`, {
-        method: "PATCH",
-        body: JSON.stringify(payload),
-      });
+      if (cloudMode) {
+        // 클라우드: 이름·활성 상태는 PATCH(프로그램 지정은 보내지 않음), 노출 목록은 PUT. 한 번의 저장으로 처리한다.
+        setSaving(true);
+        await api(`/admin/v1/stores/${editStore.id}`, {
+          method: "PATCH",
+          body: JSON.stringify({ name: payload.name, isActive: payload.isActive }),
+        });
+        if (!programItemsLoading && serializePrograms(programItems) !== programItemsInitial) {
+          await saveStorePrograms(editStore.id, programItems);
+        }
+      } else {
+        await api(`/admin/v1/stores/${editStore.id}`, {
+          method: "PATCH",
+          body: JSON.stringify(payload),
+        });
+      }
       setEditStore(null);
       await load();
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : "지점을 수정하지 못했어요");
+      if (cloudMode) await load().catch(() => {});
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -222,6 +262,7 @@ export function StoresScreen() {
               <th>온라인</th>
               <th>오프라인</th>
               <th>오늘 편성</th>
+              {cloudMode ? <th>노출 프로그램</th> : null}
               <th>스킨</th>
               <th>상태</th>
               <th />
@@ -240,6 +281,11 @@ export function StoresScreen() {
                   {store.offline}
                 </td>
                 <td className={store.programName ? undefined : "subtle"}>{store.programName ?? "—"}</td>
+                {cloudMode ? (
+                  <td className={store.exposedCount ? undefined : "subtle"} data-testid="store-exposed-count">
+                    {store.exposedCount ? `노출 ${store.exposedCount}개` : "없음"}
+                  </td>
+                ) : null}
                 <td>
                   {store.skin ? (
                     <span className="row" style={{ gap: 8 }}>
@@ -295,6 +341,20 @@ export function StoresScreen() {
                   <label>코드 (읽기 전용)</label>
                   <input className="input" value={editStore.code} disabled />
                 </div>
+                {cloudMode ? (
+                  <div className="field">
+                    <label>노출 프로그램</label>
+                    <StoreProgramsChecklist
+                      items={programItems}
+                      loading={programItemsLoading}
+                      disabled={saving}
+                      onChange={setProgramItems}
+                    />
+                    <p className="subtle" style={{ marginTop: 8 }}>
+                      체크한 프로그램만 이 지점 TV에 보여요. 새로 발행한 프로그램은 체크하기 전까지 어느 지점에도 보이지 않아요.
+                    </p>
+                  </div>
+                ) : (
                 <div className="field">
                   <label>프로그램</label>
                   <select className="input" value={editProgramId ?? ""} onChange={(e) => setEditProgramId(e.target.value || null)}>
@@ -321,6 +381,7 @@ export function StoresScreen() {
                     </p>
                   ) : null}
                 </div>
+                )}
                 <div className="field" style={{ display: "flex", alignItems: "center", gap: 8 }}>
                   <input type="checkbox" id="isActive" checked={editIsActive} onChange={(e) => setEditIsActive(e.target.checked)} />
                   <label htmlFor="isActive">활성 상태</label>
@@ -328,7 +389,9 @@ export function StoresScreen() {
               </div>
               <div className="modal-footer">
                 <button type="button" className="btn" onClick={() => setEditStore(null)}>취소</button>
-                <button type="submit" className="btn btn-primary">저장</button>
+                <button type="submit" className="btn btn-primary" disabled={saving || (cloudMode && programItemsLoading)}>
+                  {saving ? "저장 중…" : "저장"}
+                </button>
               </div>
             </form>
           </div>
