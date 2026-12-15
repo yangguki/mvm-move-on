@@ -1714,6 +1714,85 @@ export function BuilderScreen({
           )}
         </div>
       ) : null}
+      {!AUDIO_CUSTOM_ENABLED ? null : (
+        <section className="program-settings" data-testid="builder-program-settings" aria-label="프로그램 설정">
+          <div className="program-settings-head">
+            <h2>프로그램 설정</h2>
+            <small>프로그램 전체에 적용돼요</small>
+          </div>
+          {!isCloudDataMode() ? (
+          <div className="insp-body">
+                  <div className="field">
+                    <span className="label">배경음악</span>
+                    <select
+                      className="input"
+                      value={skinOptions.musicId ?? ""}
+                      onChange={(event) =>
+                        setSkinOptions((prev) => ({
+                          ...prev,
+                          musicId: event.target.value || undefined,
+                        }))
+                      }
+                    >
+                      <option value="">기본 음악</option>
+                      {audioItems
+                        .filter((item) => item.kind === "music")
+                        .map((item) => (
+                          <option key={item.id} value={item.id}>
+                            {item.name}
+                          </option>
+                        ))}
+                    </select>
+                    <small data-testid="builder-music-default-hint">설정하지 않으면 기본 음악이 재생돼요</small>
+                  </div>
+                  <div className="field">
+                    <span className="label">음성 팩</span>
+                    <select
+                      className="input"
+                      value={skinOptions.voicePackId ?? ""}
+                      onChange={(event) =>
+                        setSkinOptions((prev) => ({
+                          ...prev,
+                          voicePackId: event.target.value || undefined,
+                        }))
+                      }
+                    >
+                      <option value="">기본 음성 팩</option>
+                      {voicePacks.map((pack) => (
+                        <option key={pack.id} value={pack.id}>
+                          {pack.name}
+                          {pack.isDefault ? " (기본)" : ""}
+                        </option>
+                      ))}
+                    </select>
+                    <small>게시에 url이 스냅샷에 풀립니다</small>
+                    <small data-testid="builder-voice-default-hint" style={{ display: "block" }}>
+                      설정하지 않으면 기본 카운트다운 음성(5·4·3·2·1)이 나와요
+                    </small>
+                  </div>
+                </div>
+              ) : (
+                <BuilderAudioCloud
+                  musicId={skinOptions.musicId}
+                  voicePackId={skinOptions.voicePackId}
+                  onChange={(next) =>
+                    setSkinOptions((prev) => {
+                      const copy = { ...prev };
+                      if (next.musicId !== undefined) {
+                        if (next.musicId) copy.musicId = next.musicId;
+                        else delete copy.musicId;
+                      }
+                      if (next.voicePackId !== undefined) {
+                        if (next.voicePackId) copy.voicePackId = next.voicePackId;
+                        else delete copy.voicePackId;
+                      }
+                      return copy;
+                    })
+                  }
+                />
+              )}
+        </section>
+      )}
       <div className="builder">
         <section className="steps">
           <div className="panel-head">
@@ -1971,77 +2050,6 @@ export function BuilderScreen({
               </small>
             </div>
           </div>
-          {!AUDIO_CUSTOM_ENABLED ? null : !isCloudDataMode() ? (
-            <div className="insp-body" style={{ borderBottom: "1px solid var(--border, #e5e7eb)", paddingBottom: 12, marginBottom: 4 }}>
-              <div className="field">
-                <span className="label">배경음악</span>
-                <select
-                  className="input"
-                  value={skinOptions.musicId ?? ""}
-                  onChange={(event) =>
-                    setSkinOptions((prev) => ({
-                      ...prev,
-                      musicId: event.target.value || undefined,
-                    }))
-                  }
-                >
-                  <option value="">기본 음악</option>
-                  {audioItems
-                    .filter((item) => item.kind === "music")
-                    .map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {item.name}
-                      </option>
-                    ))}
-                </select>
-                <small data-testid="builder-music-default-hint">설정하지 않으면 기본 음악이 재생돼요</small>
-              </div>
-              <div className="field">
-                <span className="label">음성 팩</span>
-                <select
-                  className="input"
-                  value={skinOptions.voicePackId ?? ""}
-                  onChange={(event) =>
-                    setSkinOptions((prev) => ({
-                      ...prev,
-                      voicePackId: event.target.value || undefined,
-                    }))
-                  }
-                >
-                  <option value="">기본 음성 팩</option>
-                  {voicePacks.map((pack) => (
-                    <option key={pack.id} value={pack.id}>
-                      {pack.name}
-                      {pack.isDefault ? " (기본)" : ""}
-                    </option>
-                  ))}
-                </select>
-                <small>게시에 url이 스냅샷에 풀립니다</small>
-                <small data-testid="builder-voice-default-hint" style={{ display: "block" }}>
-                  설정하지 않으면 기본 카운트다운 음성(5·4·3·2·1)이 나와요
-                </small>
-              </div>
-            </div>
-          ) : (
-            <BuilderAudioCloud
-              musicId={skinOptions.musicId}
-              voicePackId={skinOptions.voicePackId}
-              onChange={(next) =>
-                setSkinOptions((prev) => {
-                  const copy = { ...prev };
-                  if (next.musicId !== undefined) {
-                    if (next.musicId) copy.musicId = next.musicId;
-                    else delete copy.musicId;
-                  }
-                  if (next.voicePackId !== undefined) {
-                    if (next.voicePackId) copy.voicePackId = next.voicePackId;
-                    else delete copy.voicePackId;
-                  }
-                  return copy;
-                })
-              }
-            />
-          )}
           {current ? (
             <>
               <div className="insp-body">

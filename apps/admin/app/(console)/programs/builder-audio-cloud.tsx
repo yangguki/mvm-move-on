@@ -98,9 +98,8 @@ export function BuilderAudioCloud({ musicId, voicePackId, onChange }: Props) {
 
   return (
     <div
-      className="insp-body"
+      className="program-settings-audio"
       data-testid="builder-audio-cloud"
-      style={{ borderBottom: "1px solid var(--border, #e5e7eb)", paddingBottom: 12, marginBottom: 4 }}
     >
       <div className="field">
         <span className="label">배경음악</span>

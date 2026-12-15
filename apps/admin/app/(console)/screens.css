@@ -288,3 +288,12 @@ button.sel-dark { font: inherit; }
 .photo-ty { background: #fff; border: 1px solid var(--gray-100); }
 .machine-no { font-family: var(--font-display); font-size: 13px; font-weight: 800; }
 .app.rail .main { overflow: auto; }
+
+/* 프로그램 설정: 단계 설정과 분리된 프로그램 전체 설정 영역 (상단 바 아래) */
+.program-settings { display: flex; align-items: flex-start; gap: 20px; padding: 10px 16px; background: var(--surface); border-bottom: 1px solid var(--border); }
+.program-settings-head { flex: 0 0 auto; padding-top: 4px; min-width: 120px; }
+.program-settings-head h2 { font-size: 14px; font-weight: 700; }
+.program-settings-head small { display: block; font-size: 12px; color: var(--text-3); margin-top: 2px; }
+.program-settings .insp-body { flex: 1; display: grid; grid-template-columns: repeat(2, minmax(260px, 380px)); gap: 8px 24px; padding: 0; overflow: visible; }
+.program-settings-audio { flex: 1; display: grid; grid-template-columns: repeat(2, minmax(260px, 380px)); gap: 8px 24px; align-items: start; }
+.program-settings-audio [data-testid="builder-audio-hint"] { grid-column: 1 / -1; }
