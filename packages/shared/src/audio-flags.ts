@@ -5,4 +5,4 @@
  *  - 플레이어: 스냅샷의 skin.music / skin.voicePack 을 무시하고 기본 배경음악·기본 카운트다운 음성만 재생합니다.
  * 다시 켜려면 true 로 바꾸면 됩니다. 클라우드 API 와 게시 해석은 이 값과 무관하게 그대로입니다.
  */
-export const AUDIO_CUSTOM_ENABLED = false;
+export const AUDIO_CUSTOM_ENABLED = true;
