@@ -10,7 +10,7 @@ export type HtmlSkinSrcdocMediaOrigins = {
 const RUNTIME_SCRIPT = `
 (function () {
   var TOKEN_RE = /\\{\\{([^{}]+)\\}\\}/g;
-  var ALLOWED_ATTRS = { src: 1, alt: 1, width: 1, height: 1, class: 1, id: 1, style: 1, "data-mvn-video": 1, "data-mvn-next-video": 1, "data-mvn-next-card": 1, "data-mvn-token": 1 };
+  var ALLOWED_ATTRS = { src: 1, alt: 1, width: 1, height: 1, class: 1, id: 1, style: 1, "data-mvn-video": 1, "data-mvn-next-video": 1, "data-mvn-next-card": 1, "data-mvn-token": 1, "data-mvn-slot-label": 1 };
   var ATTR_TPL_PREFIX = "data-mvn-attr-tpl-";
   var tokens = {};
   var tokensLive = false;
@@ -134,16 +134,33 @@ const RUNTIME_SCRIPT = `
     slot.__mvnNextCard.style.visibility = tokens["${HTML_SKIN_NEXT_HAS_VIDEO_TOKEN}"] === false ? "hidden" : "";
   }
 
+  /** 슬롯 번호: 슬롯이 1개면 0, 2개 이상이면 속성값 숫자(data-mvn-video="1") 또는 문서 순서 (shared scanHtmlSkinSlotTags 와 같은 규칙) */
   function reportVideoSlots() {
-    ["[data-mvn-video]", "[data-mvn-next-video]"].forEach(function (sel) {
-      var el = document.querySelector(sel);
-      if (!el) return;
-      var r = el.getBoundingClientRect();
-      parent.postMessage({
-        type: "mvn:html-skin-slot",
-        slot: sel.indexOf("next") >= 0 ? "next" : "main",
-        rect: { left: r.left, top: r.top, width: r.width, height: r.height }
-      }, "*");
+    [["[data-mvn-video]", "data-mvn-video"], ["[data-mvn-next-video]", "data-mvn-next-video"]].forEach(function (pair) {
+      var els = document.querySelectorAll(pair[0]);
+      if (!els.length) return;
+      var seen = {};
+      for (var i = 0; i < els.length; i += 1) {
+        var el = els[i];
+        var raw = String(el.getAttribute(pair[1]) || "").trim();
+        var index = els.length === 1 ? 0 : /^[0-9]+$/.test(raw) ? Number(raw) : i;
+        if (seen[index]) continue;
+        seen[index] = 1;
+        var r = el.getBoundingClientRect();
+        var clipPath = "";
+        try {
+          var cs = window.getComputedStyle(el);
+          clipPath = cs.clipPath || cs.webkitClipPath || "";
+          if (clipPath === "none") clipPath = "";
+        } catch (e) {}
+        parent.postMessage({
+          type: "mvn:html-skin-slot",
+          slot: pair[1] === "data-mvn-next-video" ? "next" : "main",
+          index: index,
+          rect: { left: r.left, top: r.top, width: r.width, height: r.height },
+          clipPath: clipPath
+        }, "*");
+      }
     });
   }
 

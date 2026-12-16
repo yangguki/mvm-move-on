@@ -17,6 +17,9 @@ function asNumber(value: unknown, field: string): number {
   return value;
 }
 
+/** 분할 화면 슬롯 수 상한 (현재 스킨은 최대 3분할) */
+export const SLOT_VIDEO_IDS_MAX = 8;
+
 function validateStep(raw: unknown, path: string): Step {
   if (!isRecord(raw)) throw new Error(`${path} 스텝 형식이 아니에요`);
   const type = asString(raw.type, `${path}.type`);
@@ -32,6 +35,20 @@ function validateStep(raw: unknown, path: string): Step {
     durationSec,
   };
   if (raw.videoId != null) step.videoId = asString(raw.videoId, `${path}.videoId`);
+  if (raw.slotVideoIds != null) {
+    // 분할 화면 슬롯별 영상(선택). 빈 슬롯은 "" 로 저장(게시 때 막음). [0] 은 videoId 를 따라갑니다.
+    if (!Array.isArray(raw.slotVideoIds)) throw new Error(`${path}.slotVideoIds는 배열이어야 해요`);
+    if (raw.slotVideoIds.length > SLOT_VIDEO_IDS_MAX) throw new Error(`${path}.slotVideoIds는 ${SLOT_VIDEO_IDS_MAX}개 이하여야 해요`);
+    const ids = raw.slotVideoIds.map((id, slot) => {
+      if (id == null) return "";
+      if (typeof id !== "string") throw new Error(`${path}.slotVideoIds[${slot}]는 문자열이어야 해요`);
+      return id.trim();
+    });
+    if (ids.length >= 2) {
+      ids[0] = step.videoId ?? "";
+      step.slotVideoIds = ids;
+    }
+  }
   if (raw.screenId != null) step.screenId = asString(raw.screenId, `${path}.screenId`);
   if (raw.label != null) step.label = asString(raw.label, `${path}.label`);
   if (raw.text != null) step.text = asString(raw.text, `${path}.text`);

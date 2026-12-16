@@ -25,6 +25,9 @@ export function collectMp4PreloadTargets(playItems: PlayItem[]): Mp4PreloadTarge
   for (const item of playItems) {
     addMp4Target(item.video, seen, out);
     addMp4Target(item.next?.video, seen, out);
+    // 분할 화면 추가 슬롯 영상(있을 때만)
+    item.slotVideos?.forEach((video) => addMp4Target(video, seen, out));
+    item.next?.slotVideos?.forEach((video) => addMp4Target(video, seen, out));
   }
   return out;
 }

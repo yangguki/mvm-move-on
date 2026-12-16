@@ -29,6 +29,10 @@ import {
 import {
   buildHtmlSkinStepPreviewDocument,
   builderDraftSnapshotKey,
+  collectMissingPublishSlotVideos,
+  htmlSkinScreenVideoSlots,
+  missingPublishSlotVideosMessage,
+  type HtmlSkinVideoSlot,
   clampRepeatCount,
   clampStepDurationSec,
   computeVideoStepDurationSec,
@@ -78,6 +82,8 @@ type Step = {
   seconds: number;
   repeatCount?: number;
   videoId: string | null;
+  /** 분할(2·3분할) 화면 슬롯별 영상. [0] 은 videoId 를 쓰고 [1].. 만 사용 (program step.slotVideoIds) */
+  slotVideoIds?: Array<string | null>;
   screenId: string | null;
   durationUserEdited?: boolean;
   /** 영상 단계 시간(초)을 직접 입력함 — 저장됨(program step.durationManual). 영상/반복 변경에도 유지 */
@@ -124,7 +130,7 @@ const THUMB: Record<string, string> = {
 
 function stepVideoPickFingerprint(step: Step | undefined): string {
   if (!step) return "";
-  return [step.kind, step.label, step.videoId ?? "", step.seconds, step.screenId ?? "", step.subtitle ?? ""].join("\0");
+  return [step.kind, step.label, step.videoId ?? "", step.seconds, step.screenId ?? "", step.subtitle ?? "", (step.slotVideoIds ?? []).join(",")].join("\0");
 }
 
 function adminVideoToVideoItem(video: AdminVideo): VideoItem {
@@ -160,6 +166,7 @@ function fromShared(program: SharedProgram): Step[] {
           repeatCount: step.repeatCount,
           durationManual: step.durationManual ? true : undefined,
           videoId: step.videoId ?? null,
+          slotVideoIds: step.slotVideoIds ? step.slotVideoIds.map((id) => id || null) : undefined,
           screenId: step.screenId ?? null,
           groupKey: item.id,
           groupLabel: item.id,
@@ -175,6 +182,7 @@ function fromShared(program: SharedProgram): Step[] {
         repeatCount: item.repeatCount,
         durationManual: item.durationManual ? true : undefined,
         videoId: item.videoId ?? null,
+        slotVideoIds: item.slotVideoIds ? item.slotVideoIds.map((id) => id || null) : undefined,
         screenId: item.screenId ?? null,
         groupKey: null,
         groupLabel: null,
@@ -290,6 +298,31 @@ function stepVideoMissing(step: Step, screens: SkinScreenListItem[]): boolean {
   return !!screen?.hasVideoSlot && !step.videoId?.trim();
 }
 
+/** 분할 화면 슬롯 목록 (슬롯 2개 이상일 때만, 아니면 []) */
+function screenVideoSlots(screen: SkinScreenListItem | undefined): HtmlSkinVideoSlot[] {
+  return htmlSkinScreenVideoSlots(screen);
+}
+
+function builderSlotScreenRefs(screens: SkinScreenListItem[]) {
+  return screens.map((screen) => ({ id: screen.id, hasVideoSlot: screen.hasVideoSlot, videoSlots: screenVideoSlots(screen) }));
+}
+
+/** 분할 화면에서 영상이 빠진 슬롯 라벨 (슬롯 0 은 videoId) */
+function stepMissingSlotLabels(step: Step, screens: SkinScreenListItem[]): string[] {
+  const screen = step.screenId ? screens.find((item) => item.id === step.screenId) : undefined;
+  return screenVideoSlots(screen)
+    .filter((slot) => !(slot.index === 0 ? step.videoId?.trim() : step.slotVideoIds?.[slot.index]?.trim()))
+    .map((slot) => slot.label);
+}
+
+function withSlotVideoId(current: Array<string | null> | undefined, slotIndex: number, videoId: string | null) {
+  const next = [...(current ?? [])];
+  while (next.length <= slotIndex) next.push(null);
+  next[0] = null;
+  next[slotIndex] = videoId;
+  return next;
+}
+
 function findMissingScreenStepIndexes(steps: Step[], screens: SkinScreenListItem[]): number[] {
   const indexes: number[] = [];
   steps.forEach((step, index) => {
@@ -344,6 +377,14 @@ export function builderStepToShared(
       opts.isHtmlSkin && screen && !screen.hasVideoSlot ? undefined : (step.videoId ?? undefined),
     screenId: step.screenId ?? undefined,
   };
+  // 분할 화면: 슬롯별 영상 배열 ([0] = videoId 와 동일, 빈 칸은 ""). 단일 슬롯 화면·tokens 스킨은 넣지 않음(기존 JSON 그대로)
+  const slots = opts.isHtmlSkin ? screenVideoSlots(screen) : [];
+  if (slots.length >= 2) {
+    const count = Math.max(...slots.map((slot) => slot.index)) + 1;
+    out.slotVideoIds = Array.from({ length: count }, (_, slot) =>
+      slot === 0 ? (step.videoId ?? "") : (step.slotVideoIds?.[slot] ?? ""),
+    );
+  }
   if (sharedType === "exercise" && repeatCount != null) out.repeatCount = repeatCount;
   if (hasVideoSlot && video && video.durationSec > 0 && step.durationManual) out.durationManual = true;
   return out;
@@ -430,6 +471,8 @@ export function BuilderScreen({
   const [r2FolderModalOpen, setR2FolderModalOpen] = useState(false);
   const [r2FolderPrefix, setR2FolderPrefix] = useState("");
   const [r2FolderPickError, setR2FolderPickError] = useState("");
+  /** R2 모달이 채울 슬롯 (0 = 기존 단일/첫 칸, 1.. = 분할 화면 추가 칸) */
+  const [r2PickSlot, setR2PickSlot] = useState(0);
   const [audioItems, setAudioItems] = useState<AudioItem[]>([]);
   const [voicePacks, setVoicePacks] = useState<VoicePackItem[]>([]);
   const [skins, setSkins] = useState<SkinItem[]>([]);
@@ -860,10 +903,16 @@ export function BuilderScreen({
     stepIndex: number,
     video: VideoItem,
     guardFingerprint?: string,
+    slotIndex = 0,
   ) {
     const step = stepsRef.current[stepIndex];
     if (!step) return;
     if (guardFingerprint && stepVideoPickFingerprint(step) !== guardFingerprint) return;
+    if (slotIndex > 0) {
+      // 분할 화면 추가 슬롯: 단계 시간은 그대로(슬롯 0 영상 기준), 이 칸의 영상만 바꿉니다.
+      update(stepIndex, { slotVideoIds: withSlotVideoId(step.slotVideoIds, slotIndex, video.id) });
+      return;
+    }
     const screen = step.screenId ? skinScreens.find((s) => s.id === step.screenId) : undefined;
     const patch: Partial<Step> = {
       videoId: video.id,
@@ -882,7 +931,7 @@ export function BuilderScreen({
   async function applyR2BucketItemPick(
     stepIndex: number,
     item: R2BucketItem,
-    opts?: { onError?: (message: string) => void; onSuccess?: () => void },
+    opts?: { onError?: (message: string) => void; onSuccess?: () => void; slotIndex?: number },
   ) {
     if (r2PickBusy) return;
     const guardFingerprint = stepVideoPickFingerprint(stepsRef.current[stepIndex]);
@@ -892,7 +941,7 @@ export function BuilderScreen({
     if (existing) {
       const video = videosRef.current.find((v) => v.id === existing.id);
       if (video) {
-        applyVideoPickAtStep(stepIndex, video, guardFingerprint);
+        applyVideoPickAtStep(stepIndex, video, guardFingerprint, opts?.slotIndex ?? 0);
         opts?.onSuccess?.();
       }
       return;
@@ -911,7 +960,7 @@ export function BuilderScreen({
 
       const step = stepsRef.current[stepIndex];
       if (!step || stepVideoPickFingerprint(step) !== guardFingerprint) return;
-      applyVideoPickAtStep(stepIndex, videoItem, guardFingerprint);
+      applyVideoPickAtStep(stepIndex, videoItem, guardFingerprint, opts?.slotIndex ?? 0);
       opts?.onSuccess?.();
     } catch {
       const message = "R2 영상 등록에 실패했어요";
@@ -924,6 +973,7 @@ export function BuilderScreen({
 
   function handleR2FolderModalPick(item: R2BucketItem) {
     void applyR2BucketItemPick(selected, item, {
+      slotIndex: r2PickSlot,
       onError: (message) => setR2FolderPickError(message),
       onSuccess: () => {
         setR2FolderModalOpen(false);
@@ -1112,6 +1162,18 @@ export function BuilderScreen({
       publishErrors.push(missingVideoStepsMessage(steps, missingVideoIndexes));
       if (firstBadIndex === undefined) firstBadIndex = missingVideoIndexes[0];
     }
+    if (isHtmlSkin) {
+      // 분할 화면: 모든 칸에 영상이 있어야 발행 (저장은 가능). 서버 발행 검사와 같은 규칙.
+      const missingSlots = collectMissingPublishSlotVideos(sharedProgram.items, {
+        skinKind: "html",
+        screens: builderSlotScreenRefs(skinScreens),
+      });
+      const slotMessage = missingPublishSlotVideosMessage(missingSlots);
+      if (slotMessage) {
+        publishErrors.push(slotMessage);
+        if (firstBadIndex === undefined) firstBadIndex = missingSlots[0].stepNumber - 1;
+      }
+    }
     if (publishErrors.length) {
       if (firstBadIndex !== undefined) setSelected(firstBadIndex);
       setError(publishErrors.join(" "));
@@ -1248,6 +1310,7 @@ export function BuilderScreen({
   );
   const currentScreenMissing = isHtmlSkin && !!current && stepScreenMissing(current, skinScreens);
   const currentVideoMissing = isHtmlSkin && !!current && stepVideoMissing(current, skinScreens);
+  const currentSlots = isHtmlSkin ? screenVideoSlots(currentScreen) : [];
   const showExerciseVideo = isHtmlSkin ? !!currentScreen?.hasVideoSlot : current?.kind === "exercise";
   const pickedVideo = current?.videoId ? videos.find((video) => video.id === current.videoId) : undefined;
   const useRepeatCountInput =
@@ -1411,7 +1474,19 @@ export function BuilderScreen({
     if (!isHtmlSkin || !current) return null;
     let nextLabel = "";
     let nextVideoUrl: string | null = null;
+    let nextSlotVideoUrls: Array<string | null> | undefined;
     let afterRest = false;
+    // 분할 화면 단계의 슬롯별 영상 url ([0] = videoId). 단일 슬롯 화면이면 undefined
+    const slotUrlsOf = (s: Step): Array<string | null> | undefined => {
+      const screen = s.screenId ? skinScreens.find((item) => item.id === s.screenId) : undefined;
+      const slots = screenVideoSlots(screen);
+      if (slots.length < 2) return undefined;
+      const count = Math.max(...slots.map((slot) => slot.index)) + 1;
+      return Array.from({ length: count }, (_, slot) => {
+        const id = slot === 0 ? s.videoId : s.slotVideoIds?.[slot];
+        return id ? videoMap[id]?.url ?? null : null;
+      });
+    };
     for (let i = selected + 1; i < steps.length; i += 1) {
       const s = steps[i];
       if (s.kind === "rest") {
@@ -1421,9 +1496,11 @@ export function BuilderScreen({
       if (s.kind === "exercise") {
         nextLabel = s.label;
         nextVideoUrl = s.videoId ? videoMap[s.videoId]?.url ?? null : null;
+        nextSlotVideoUrls = slotUrlsOf(s);
         break;
       }
     }
+    const slotVideoUrls = slotUrlsOf(current);
     const tokens: HtmlSkinTokenMap = {
       label: current.label,
       remainingSec: current.seconds,
@@ -1448,9 +1525,11 @@ export function BuilderScreen({
       tokens,
       videoUrl,
       nextVideoUrl,
+      slotVideoUrls,
+      nextSlotVideoUrls,
       baseHref,
     });
-    const key = `${selected}:${current.screenId ?? ""}:${videoUrl ?? ""}:${nextVideoUrl ?? ""}`;
+    const key = `${selected}:${current.screenId ?? ""}:${videoUrl ?? ""}:${nextVideoUrl ?? ""}:${(slotVideoUrls ?? []).join(",")}:${(nextSlotVideoUrls ?? []).join(",")}`;
     const sandbox =
       (videoUrl && parseYouTubeVideoId(videoUrl)) || (nextVideoUrl && parseYouTubeVideoId(nextVideoUrl))
         ? "allow-scripts allow-same-origin"
@@ -1500,7 +1579,8 @@ export function BuilderScreen({
 
   function renderStepRow(step: Step, index: number) {
     const screenMissing = isHtmlSkin && stepScreenMissing(step, skinScreens);
-    const videoMissing = isHtmlSkin && stepVideoMissing(step, skinScreens);
+    const videoMissing =
+      isHtmlSkin && (stepVideoMissing(step, skinScreens) || stepMissingSlotLabels(step, skinScreens).length > 0);
     const sameGroup = (a: number, b: number) =>
       a >= 0 && b >= 0 && a < steps.length && b < steps.length && (steps[a].groupKey ?? null) === (steps[b].groupKey ?? null);
     const canUp = sameGroup(index, index - 1);
@@ -2075,6 +2155,7 @@ export function BuilderScreen({
                         };
                         if (!screen?.hasVideoSlot) {
                           patch.videoId = null;
+                          patch.slotVideoIds = undefined;
                         }
                         if (screen) {
                           const video = current.videoId ? videos.find((item) => item.id === current.videoId) : undefined;
@@ -2122,8 +2203,8 @@ export function BuilderScreen({
                 )}
                 {showExerciseVideo ? (
                   <div className="field">
-                    <span className="label">
-                      운동 영상
+                    <span className="label" data-testid={currentSlots.length >= 2 ? "builder-slot-label-0" : undefined}>
+                      운동 영상{currentSlots.length >= 2 ? ` · ${currentSlots[0]?.label ?? "01"}` : ""}
                       {currentVideoMissing ? (
                         <span className="badge badge-outline" style={{ marginLeft: 8, color: "var(--danger, #b91c1c)" }}>
                           영상 없음
@@ -2168,6 +2249,7 @@ export function BuilderScreen({
                                   className="btn btn-outline"
                                   disabled={r2PickBusy}
                                   onClick={() => {
+                                    setR2PickSlot(0);
                                     setR2FolderPickError("");
                                     setR2FolderModalOpen(true);
                                   }}
@@ -2196,7 +2278,7 @@ export function BuilderScreen({
                             const videoItem = adminVideoToVideoItem(video);
                             setVideos((cur) => (cur.some((v) => v.id === video.id) ? cur : [videoItem, ...cur]));
                             // 모달에서 업로드한 영상도 이 단계의 선택 영상으로 적용한다(기존 select 와 같은 반복·재생 시간 규칙).
-                            applyVideoPickAtStep(selected, videoItem);
+                            applyVideoPickAtStep(selected, videoItem, undefined, r2PickSlot);
                             setR2FolderModalOpen(false);
                             setR2FolderPickError("");
                           }}
@@ -2290,6 +2372,77 @@ export function BuilderScreen({
                       영상 URL 등록
                     </button>
                   </div>
+                ) : null}
+                {showExerciseVideo && currentSlots.length >= 2
+                  ? currentSlots
+                      .filter((slot) => slot.index > 0)
+                      .map((slot) => {
+                        const slotVideoId = current.slotVideoIds?.[slot.index] ?? null;
+                        const slotPicked = slotVideoId ? videos.find((video) => video.id === slotVideoId) : undefined;
+                        return (
+                          <div className="field" key={`slot-${slot.index}`} data-testid={`builder-slot-picker-${slot.index}`}>
+                            <span className="label" data-testid={`builder-slot-label-${slot.index}`}>
+                              운동 영상 · {slot.label}
+                              {!slotPicked ? (
+                                <span className="badge badge-outline" style={{ marginLeft: 8, color: "var(--danger, #b91c1c)" }}>
+                                  영상 없음
+                                </span>
+                              ) : null}
+                            </span>
+                            <div className="media">
+                              <span className="thumb">
+                                {slotPicked ? (
+                                  <VideoCardThumb key={slotPicked.id} video={slotPicked} />
+                                ) : (
+                                  <div
+                                    style={{ display: "flex", alignItems: "center", justifyContent: "center", width: "100%", height: "100%", background: "#f3f4f6" }}
+                                  >
+                                    <Video className="i" aria-hidden style={{ color: "#9ca3af" }} />
+                                  </div>
+                                )}
+                              </span>
+                              <div className="grow" style={{ minWidth: 0, display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 8 }}>
+                                <select
+                                  className="input"
+                                  aria-label={`${slot.label} 칸 영상`}
+                                  data-testid={`builder-slot-select-${slot.index}`}
+                                  value={slotVideoId ?? ""}
+                                  onChange={(event) => {
+                                    const id = event.target.value || null;
+                                    update(selected, { slotVideoIds: withSlotVideoId(current.slotVideoIds, slot.index, id) });
+                                  }}
+                                >
+                                  <option value="">선택된 영상 없음</option>
+                                  {videos.map((video) => (
+                                    <option key={video.id} value={video.id}>
+                                      {video.name}
+                                    </option>
+                                  ))}
+                                </select>
+                                {isCloudDataMode() ? (
+                                  <button
+                                    type="button"
+                                    className="btn btn-outline btn-sm"
+                                    disabled={r2PickBusy}
+                                    onClick={() => {
+                                      setR2PickSlot(slot.index);
+                                      setR2FolderPickError("");
+                                      setR2FolderModalOpen(true);
+                                    }}
+                                  >
+                                    R2 폴더에서 찾아보기
+                                  </button>
+                                ) : null}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })
+                  : null}
+                {showExerciseVideo && currentSlots.length >= 2 ? (
+                  <small style={{ display: "block", marginTop: -4, marginBottom: 8 }}>
+                    분할 화면: 모든 칸 영상이 함께 시작해 단계가 끝날 때까지 반복돼요. 단계 시간은 {currentSlots[0]?.label ?? "01"} 칸 영상 기준이에요.
+                  </small>
                 ) : null}
                 <div className="field">
                   <span className="label">TV 표시 이름</span>

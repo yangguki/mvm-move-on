@@ -5,6 +5,8 @@ export type HtmlSkinScreenRef = {
   hasVideoSlot: boolean;
   hasNextVideoSlot: boolean;
   titleOnly: boolean;
+  /** 화면 HTML 의 [data-mvn-video] 슬롯 수(선택). 2 미만이면 slotVideoIds 를 정리합니다. 모르면 생략 */
+  videoSlotCount?: number;
 };
 
 function isGroup(item: ProgramItem): item is Extract<ProgramItem, { type: "group" }> {
@@ -33,8 +35,13 @@ function stripStepVideoIdIfNoSlot(step: Step, byId: Map<string, HtmlSkinScreenRe
   const screenId = step.screenId?.trim();
   if (!screenId) return step;
   const screen = byId.get(screenId);
-  if (!screen?.hasVideoSlot && step.videoId?.trim()) {
-    const { videoId: _drop, ...rest } = step;
+  if (!screen?.hasVideoSlot && (step.videoId?.trim() || step.slotVideoIds)) {
+    const { videoId: _drop, slotVideoIds: _dropSlots, ...rest } = step;
+    return rest as Step;
+  }
+  // 분할 화면이 아니게 된 단계(슬롯 1개)의 슬롯별 영상은 정리 (videoId 는 유지)
+  if (screen && step.slotVideoIds && screen.videoSlotCount != null && screen.videoSlotCount < 2) {
+    const { slotVideoIds: _dropSlots, ...rest } = step;
     return rest as Step;
   }
   return step;

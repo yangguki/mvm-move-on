@@ -4,6 +4,7 @@ import {
   computeHtmlSkinSlotOverlayBox,
   directMediaSlotOverlayCss,
   youtubeWrapperSlotOverlayCss,
+  normalizeHtmlSkinSlotClipPath,
 } from "../dist/html-skin/slot-overlay.js";
 
 describe("computeHtmlSkinSlotOverlayBox", () => {
@@ -32,5 +33,19 @@ describe("youtubeWrapperSlotOverlayCss", () => {
     const css = youtubeWrapperSlotOverlayCss({ leftPx: 0, topPx: 0, widthPx: 640, heightPx: 360 });
     assert.equal(css.overflow, "hidden");
     assert.equal(css.objectFit, undefined);
+  });
+});
+describe("normalizeHtmlSkinSlotClipPath", () => {
+  it("keeps polygon/inset shapes declared by the skin", () => {
+    assert.equal(
+      normalizeHtmlSkinSlotClipPath("polygon(0px 0px, 100% 0px, 100% 100%)"),
+      "polygon(0px 0px, 100% 0px, 100% 100%)",
+    );
+    assert.equal(normalizeHtmlSkinSlotClipPath(" inset(0 0 10% 0 round 12px) "), "inset(0 0 10% 0 round 12px)");
+  });
+  it("returns empty for missing/none/unsafe values (backward compatible)", () => {
+    for (const v of [undefined, null, "", "none", "url(#m)", "polygon(0 0); background:url(x)", 3]) {
+      assert.equal(normalizeHtmlSkinSlotClipPath(v), "");
+    }
   });
 });

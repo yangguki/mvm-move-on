@@ -1,6 +1,8 @@
 import {
   collectMissingHtmlProgramScreens,
+  collectMissingPublishSlotVideos,
   collectMissingPublishVideos,
+  missingPublishSlotVideosMessage,
   expand,
   missingPublishScreensMessage,
   missingPublishVideosMessage,
@@ -28,6 +30,7 @@ import {
   skinMetaForDraft,
   toPresentProgramRow,
   type ProgramDbRow,
+  screenRowToPublishRef,
 } from "../programs-helpers";
 import { findSkinByIdOrSlug } from "../skins-helpers";
 import { resolveCloudSkinAudio } from "../audio-publish";
@@ -191,15 +194,14 @@ export async function handleProgramPublish(_request: Request, env: CloudEnv, id:
   const skinKind = skinRow?.kind ?? "tokens";
   const skinTokens = skinRow && skinKind === "tokens" ? parseJsonColumn<Record<string, unknown>>(skinRow.tokens, {}) : {};
   const screenRows = skinRow && skinKind === "html" ? await loadProgramScreens(env.DB, skinRow.id) : [];
-  const publishScreenRefs = screenRows.map((s) => ({
-    id: s.id,
-    hasVideoSlot: !!s.has_video_slot,
-    hasNextVideoSlot: !!s.has_next_video_slot,
-    titleOnly: !!s.title_only,
-  }));
+  const publishScreenRefs = screenRows.map(screenRowToPublishRef);
   const missingVideos = collectMissingPublishVideos(draft.items, { skinKind, screens: publishScreenRefs });
   const missingMessage = missingPublishVideosMessage(missingVideos);
   if (missingMessage) return nestError(missingMessage, 400);
+  // 분할 화면(슬롯 2개 이상)은 모든 칸에 영상이 있어야 게시 (draft 저장은 허용)
+  const missingSlots = collectMissingPublishSlotVideos(draft.items, { skinKind, screens: publishScreenRefs });
+  const missingSlotsMessage = missingPublishSlotVideosMessage(missingSlots);
+  if (missingSlotsMessage) return nestError(missingSlotsMessage, 400);
   if (skinKind === "html") {
     const missingScreens = collectMissingHtmlProgramScreens(draft.items, publishScreenRefs);
     const missingScreensMsg = missingPublishScreensMessage(missingScreens);

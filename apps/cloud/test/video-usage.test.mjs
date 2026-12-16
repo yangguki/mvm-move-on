@@ -43,3 +43,9 @@ test("videoInUseMessage names programs", () => {
   assert.match(msg, /A\(작업 중\)/);
   assert.match(msg, /B\(발행됨\)/);
 });
+
+test("itemsReferenceVideo finds split-screen slot videos (slotVideoIds)", () => {
+  const items = [{ id: "s", type: "exercise", videoId: "v1", slotVideoIds: ["v1", "v2", "v3"] }];
+  assert.equal(itemsReferenceVideo(items, "v3"), true);
+  assert.equal(itemsReferenceVideo(items, "v4"), false);
+});

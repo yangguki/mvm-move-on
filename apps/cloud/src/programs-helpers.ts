@@ -2,6 +2,7 @@ import {
   buildHtmlSkinScreensMap,
   collectScreenIds,
   collectVideoRefs,
+  parseHtmlSkinVideoSlots,
   presentVideoRow,
   resolveHtmlPublishScreenIds,
   stripStaleHtmlProgramVideoIds,
@@ -38,12 +39,16 @@ export function toPresentProgramRow(row: ProgramDbRow) {
   };
 }
 
-function screenRowToPublishRef(row: ScreenRow) {
+export function screenRowToPublishRef(row: ScreenRow) {
+  const videoSlots = parseHtmlSkinVideoSlots(row.html ?? "", "main");
   return {
     id: row.id,
     hasVideoSlot: !!row.has_video_slot,
     hasNextVideoSlot: !!row.has_next_video_slot,
     titleOnly: !!row.title_only,
+    /** 분할 화면 슬롯 수/라벨 (HTML 의 [data-mvn-video] 개수). 단일 슬롯 화면은 1 */
+    videoSlotCount: videoSlots.length,
+    videoSlots: videoSlots.length >= 2 ? videoSlots : [],
   };
 }
 

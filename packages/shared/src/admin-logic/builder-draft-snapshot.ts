@@ -8,6 +8,8 @@ export type BuilderDirtyStep = {
   /** 영상 단계 시간을 직접 입력함 (저장되는 값이라 dirty 비교에 포함) */
   durationManual?: boolean;
   videoId: string | null;
+  /** 분할 화면 슬롯별 영상([1].. 사용, [0] 은 videoId). 없으면 생략 → 기존 dirty 키와 동일 */
+  slotVideoIds?: Array<string | null>;
   screenId: string | null;
   groupKey: string | null;
   groupLabel: string | null;
@@ -15,12 +17,19 @@ export type BuilderDirtyStep = {
 };
 
 export function stripStaleBuilderStepVideoIds<
-  T extends Pick<BuilderDirtyStep, "videoId" | "screenId">,
+  T extends Pick<BuilderDirtyStep, "videoId" | "screenId" | "slotVideoIds">,
 >(stepList: T[], screens: Array<{ id: string; hasVideoSlot: boolean }>): T[] {
   return stepList.map((step) => {
-    if (!step.videoId?.trim() || !step.screenId?.trim()) return step;
+    if (!step.screenId?.trim()) return step;
+    if (!step.videoId?.trim() && !step.slotVideoIds) return step;
     const screen = screens.find((s) => s.id === step.screenId);
-    if (screen && !screen.hasVideoSlot) return { ...step, videoId: null };
+    if (screen && !screen.hasVideoSlot) {
+      if (step.slotVideoIds) {
+        const { slotVideoIds: _drop, ...rest } = step;
+        return { ...rest, videoId: null } as T;
+      }
+      return { ...step, videoId: null };
+    }
     return step;
   });
 }
@@ -37,6 +46,7 @@ export function normalizeBuilderDirtySteps<
       repeatCount,
       durationManual,
       videoId,
+      slotVideoIds,
       screenId,
       groupKey,
       groupLabel,
@@ -49,6 +59,7 @@ export function normalizeBuilderDirtySteps<
       repeatCount,
       durationManual: durationManual ? true : undefined,
       videoId,
+      ...(slotVideoIds && slotVideoIds.some((id, slot) => slot > 0 && id) ? { slotVideoIds: slotVideoIds.map((id, slot) => (slot === 0 ? null : id || null)) } : {}),
       screenId,
       groupKey,
       groupLabel,

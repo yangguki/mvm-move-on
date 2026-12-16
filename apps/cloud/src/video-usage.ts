@@ -26,6 +26,8 @@ export function itemsReferenceVideo(items: unknown, videoId: string): boolean {
   if (!items || typeof items !== "object") return false;
   const record = items as Record<string, unknown>;
   if (record.videoId === videoId) return true;
+  // 분할 화면 슬롯별 영상
+  if (Array.isArray(record.slotVideoIds) && record.slotVideoIds.includes(videoId)) return true;
   return itemsReferenceVideo(record.steps, videoId);
 }
 

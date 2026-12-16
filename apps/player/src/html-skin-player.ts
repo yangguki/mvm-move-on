@@ -11,6 +11,8 @@ import {
   PLAYBACK_COUNTDOWN_FALLBACK_MS,
   computeHtmlSkinSlotOverlayBox,
   directMediaSlotOverlayCss,
+  htmlSkinSlotKey,
+  normalizeHtmlSkinSlotClipPath,
   resolvePlayStepNav,
   resolveStepScreen,
   screenHasNextVideoSlot,
@@ -33,10 +35,12 @@ type HtmlSkinProgram = PublishedSnapshot & {
   publishedAt: string;
 };
 
-type SlotRect = { left: number; top: number; width: number; height: number };
+type SlotRect = { left: number; top: number; width: number; height: number; clipPath?: string };
 
 type SlotMount = {
   slot: "main" | "next";
+  /** 분할 화면 추가 슬롯 번호(1..). 없으면 0 = 기존 단일 슬롯 */
+  slotIndex?: number;
   el: HTMLElement;
   kind: "video" | "youtube" | "thumbnail";
   pooled?: boolean;
@@ -76,7 +80,8 @@ export class HtmlSkinPlayer {
   private scale = 1;
   private stageOffsetX = 0;
   private stageOffsetY = 0;
-  private slotRects: { main?: SlotRect; next?: SlotRect } = {};
+  /** "main"/"next" = 슬롯 0 (기존), "main:1" 등 = 분할 화면 추가 슬롯 */
+  private slotRects: Record<string, SlotRect | undefined> = {};
   private resizeObserver: ResizeObserver | null = null;
   private relayoutRaf: number | null = null;
   private paused = false;
@@ -334,11 +339,12 @@ export class HtmlSkinPlayer {
     const slot = ev.data.slot === "next" ? "next" : "main";
     const rect = ev.data.rect;
     if (rect && typeof rect.left === "number") {
-      this.slotRects[slot] = {
+      this.slotRects[htmlSkinSlotKey(slot, ev.data.index)] = {
         left: rect.left,
         top: rect.top,
         width: rect.width,
         height: rect.height,
+        clipPath: normalizeHtmlSkinSlotClipPath(ev.data.clipPath),
       };
     }
     this.positionSlotMounts();
@@ -454,7 +460,7 @@ export class HtmlSkinPlayer {
       this.postTokens(tokens);
       this.mountSlots(item, screen);
       const waitForPlayback = !!(screen.hasVideoSlot && item.video?.url);
-      const mainMount = this.slotMounts.find((m) => m.slot === "main" && m.kind === "video");
+      const mainMount = this.slotMounts.find((m) => m.slot === "main" && !m.slotIndex && m.kind === "video");
       this.playbackCountdown.arm({ waitForPlayback });
       if (mainMount) {
         const main = mainMount.el as HTMLVideoElement;
@@ -523,7 +529,34 @@ export class HtmlSkinPlayer {
         this.slotMounts.push(mount);
       }
     }
+    // 분할 화면(2·3분할): 추가 슬롯 영상도 같은 시점에 올려 각자 반복 재생합니다. 단일 영상 단계는 slotVideos 가 없어 그대로.
+    if (screen.hasVideoSlot) {
+      item.slotVideos?.forEach((video, index) => {
+        if (index > 0 && video?.url) this.mountExtraSlot("main", index, video.url, video.id);
+      });
+    }
+    if (screenHasNextVideoSlot(screen)) {
+      item.next?.slotVideos?.forEach((video, index) => {
+        if (index > 0 && video?.url) this.mountExtraSlot("next", index, video.url, video.id);
+      });
+    }
     this.positionSlotMounts();
+  }
+
+  private mountExtraSlot(slot: "main" | "next", index: number, url: string, videoId: string | undefined): void {
+    const ytId = parseYouTubeVideoId(url);
+    if (ytId) {
+      // YouTube 추가 슬롯은 썸네일로 표시 (메인 슬롯만 iframe 재생)
+      const thumb = this.createSlotThumbnail(ytId, slot);
+      thumb.dataset.slotIndex = String(index);
+      this.wrap.appendChild(thumb);
+      this.slotMounts.push({ slot, slotIndex: index, el: thumb, kind: "thumbnail" });
+      return;
+    }
+    const mount = this.acquireSlotVideo(url, videoId?.trim(), slot, this.mountGeneration, false);
+    mount.slotIndex = index;
+    mount.el.dataset.slotIndex = String(index);
+    this.slotMounts.push(mount);
   }
 
   private deferAfterYtDestroy(): Promise<void> {
@@ -690,6 +723,7 @@ export class HtmlSkinPlayer {
   private returnVideoToPool(video: HTMLVideoElement): void {
     delete video.dataset.slot;
     delete video.dataset.kind;
+    delete video.dataset.slotIndex;
     video.style.display = "none";
     video.style.width = "0";
     video.style.height = "0";
@@ -704,6 +738,7 @@ export class HtmlSkinPlayer {
 
   private preparePooledVideoForSlot(video: HTMLVideoElement, slot: "main" | "next"): void {
     video.dataset.slot = slot;
+    delete video.dataset.slotIndex;
     video.dataset.kind = "video";
     video.controls = false;
     video.muted = true;
@@ -728,6 +763,7 @@ export class HtmlSkinPlayer {
     videoId: string | undefined,
     slot: "main" | "next",
     mountGeneration: number,
+    notifyPlayback = slot === "main",
   ): SlotMount {
     const pool = this.mediaPool;
     if (videoId && pool?.has(videoId)) {
@@ -735,7 +771,7 @@ export class HtmlSkinPlayer {
       this.preparePooledVideoForSlot(video, slot);
       void video.play().catch(() => {});
       const mount: SlotMount = { slot, el: video, kind: "video", pooled: true };
-      if (slot === "main") {
+      if (notifyPlayback) {
         const onPlaying = () => {
           if (mountGeneration !== this.mountGeneration) return;
           this.playbackCountdown.notifyPlaybackStarted();
@@ -747,7 +783,7 @@ export class HtmlSkinPlayer {
     }
     const fallback = this.createSlotVideo(url, slot);
     this.wrap.appendChild(fallback);
-    if (slot === "main") {
+    if (notifyPlayback) {
       const onPlaying = () => {
         if (mountGeneration !== this.mountGeneration) return;
         this.playbackCountdown.notifyPlaybackStarted();
@@ -812,11 +848,20 @@ export class HtmlSkinPlayer {
     const item = this.currentItem;
     this.slotMounts.forEach((mount) => {
       const isNext = mount.slot === "next";
+      const slotIndex = mount.slotIndex ?? 0;
       if (!screen) {
         mount.el.style.display = "none";
         return;
       }
-      if (isNext) {
+      if (slotIndex > 0) {
+        const extra = isNext
+          ? screenHasNextVideoSlot(screen) && item?.next?.slotVideos?.[slotIndex]?.url
+          : screen.hasVideoSlot && item?.slotVideos?.[slotIndex]?.url;
+        if (!extra) {
+          mount.el.style.display = "none";
+          return;
+        }
+      } else if (isNext) {
         if (!screenHasNextVideoSlot(screen) || !item?.next?.video?.url) {
           mount.el.style.display = "none";
           return;
@@ -825,12 +870,14 @@ export class HtmlSkinPlayer {
         mount.el.style.display = "none";
         return;
       }
-      const slot = isNext ? slots.next : slots.main;
+      const slot = slots[htmlSkinSlotKey(mount.slot, slotIndex)];
       if (!slot || slot.width <= 0 || slot.height <= 0) {
         mount.el.style.display = "none";
         return;
       }
       const box = computeHtmlSkinSlotOverlayBox(ox, oy, slot.left, slot.top, slot.width, slot.height, s);
+      // 스킨이 슬롯에 clip-path 를 지정한 경우에만 같은 모양으로 자릅니다(없으면 기존 사각형 그대로).
+      mount.el.style.clipPath = slot.clipPath ?? "";
       if (mount.kind === "video" || mount.kind === "thumbnail") {
         const css = directMediaSlotOverlayCss(box);
         const media = mount.el as HTMLVideoElement | HTMLImageElement;

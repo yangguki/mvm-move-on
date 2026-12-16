@@ -1,6 +1,6 @@
 import type { SkinScreenSnapshot } from "../program";
 import { parseYouTubeVideoId, youtubeNocookieEmbedUrl } from "../youtube";
-import { resolveStepScreen } from "./screens";
+import { resolveStepScreen, scanHtmlSkinSlotTags } from "./screens";
 import { sanitizeHtmlSkinContent } from "./sanitize";
 import type { HtmlSkinTokenMap } from "./tokens";
 
@@ -42,6 +42,32 @@ function injectVideoIntoSlot(html: string, attr: string, videoUrl: string | null
   return html.replace(re, `$1${video}$3`);
 }
 
+/**
+ * 분할 화면: 슬롯 번호별로 영상 주입. urls[i] 는 슬롯 i (scanHtmlSkinSlotTags 의 번호 규칙).
+ * 슬롯 태그의 내용(첫 닫는 태그까지)을 영상으로 바꿉니다 — 단일 주입(injectVideoIntoSlot)과 같은 방식.
+ */
+function injectVideosIntoSlots(
+  html: string,
+  kind: "main" | "next",
+  urls: ReadonlyArray<string | null | undefined>,
+): string {
+  const tags = scanHtmlSkinSlotTags(html, kind);
+  if (tags.length < 2) return html;
+  let out = "";
+  let cursor = 0;
+  const used = new Set<number>();
+  for (const tag of tags) {
+    const url = urls[tag.index];
+    if (!url || used.has(tag.index)) continue;
+    used.add(tag.index);
+    const close = /<\/[^>]+>/.exec(html.slice(tag.end));
+    if (!close) continue;
+    out += html.slice(cursor, tag.end) + htmlSkinSlotVideoMarkup(url);
+    cursor = tag.end + close.index;
+  }
+  return out + html.slice(cursor);
+}
+
 export type HtmlSkinStepPreviewScreen = Pick<
   SkinScreenSnapshot,
   "id" | "html" | "css" | "hasVideoSlot" | "hasNextVideoSlot" | "titleOnly"
@@ -55,6 +81,10 @@ export type BuildHtmlSkinStepPreviewInput = {
   videoUrl?: string | null;
   /** NEXT 영상 슬롯([data-mvn-next-video]) */
   nextVideoUrl?: string | null;
+  /** 분할 화면 슬롯별 영상([0] = videoUrl). 슬롯 2개 이상 화면에서만 쓰입니다(선택) */
+  slotVideoUrls?: ReadonlyArray<string | null | undefined>;
+  /** 분할 미리보기 화면 NEXT 슬롯별 영상([0] = nextVideoUrl, 선택) */
+  nextSlotVideoUrls?: ReadonlyArray<string | null | undefined>;
   /** srcdoc에서 /skins/... 상대경로 해석용 (예: https://admin/ 또는 /) */
   baseHref: string;
 };
@@ -109,8 +139,14 @@ export function buildHtmlSkinStepPreviewDocument(input: BuildHtmlSkinStepPreview
   const { html: cleanHtml, css: cleanCss } = sanitizeHtmlSkinContent(rawHtml, rawCss);
   let html = fillSkinTokens(cleanHtml, input.tokens);
   const css = fillSkinTokens(cleanCss, input.tokens);
-  html = injectVideoIntoSlot(html, "data-mvn-video", input.videoUrl);
-  html = injectVideoIntoSlot(html, "data-mvn-next-video", input.nextVideoUrl);
+  const multiMain = input.slotVideoUrls && scanHtmlSkinSlotTags(html, "main").length >= 2;
+  const multiNext = input.nextSlotVideoUrls && scanHtmlSkinSlotTags(html, "next").length >= 2;
+  html = multiMain
+    ? injectVideosIntoSlots(html, "main", [input.videoUrl, ...(input.slotVideoUrls ?? []).slice(1)])
+    : injectVideoIntoSlot(html, "data-mvn-video", input.videoUrl);
+  html = multiNext
+    ? injectVideosIntoSlots(html, "next", [input.nextVideoUrl, ...(input.nextSlotVideoUrls ?? []).slice(1)])
+    : injectVideoIntoSlot(html, "data-mvn-next-video", input.nextVideoUrl);
 
   const base = escapeAttr(input.baseHref || "/");
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><base href="${base}"><style>
