@@ -36,12 +36,12 @@ function stripStepVideoIdIfNoSlot(step: Step, byId: Map<string, HtmlSkinScreenRe
   if (!screenId) return step;
   const screen = byId.get(screenId);
   if (!screen?.hasVideoSlot && (step.videoId?.trim() || step.slotVideoIds)) {
-    const { videoId: _drop, slotVideoIds: _dropSlots, ...rest } = step;
+    const { videoId: _drop, slotVideoIds: _dropSlots, slotTimings: _dropTimings, ...rest } = step;
     return rest as Step;
   }
   // 분할 화면이 아니게 된 단계(슬롯 1개)의 슬롯별 영상은 정리 (videoId 는 유지)
   if (screen && step.slotVideoIds && screen.videoSlotCount != null && screen.videoSlotCount < 2) {
-    const { slotVideoIds: _dropSlots, ...rest } = step;
+    const { slotVideoIds: _dropSlots, slotTimings: _dropTimings, ...rest } = step;
     return rest as Step;
   }
   return step;

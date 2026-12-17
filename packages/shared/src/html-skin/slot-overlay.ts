@@ -72,3 +72,22 @@ export function htmlSkinSlotKey(slot: "main" | "next", index: unknown): string {
   const n = typeof index === "number" && Number.isInteger(index) && index > 0 ? index : 0;
   return n ? `${slot}:${n}` : slot;
 }
+
+/** 슬롯 모서리(px 값만). 세트 순차 진행 하이라이트에서만 씁니다(다른 화면 렌더링은 그대로). */
+export function normalizeHtmlSkinSlotBorderRadius(value: unknown): string {
+  if (typeof value !== "string") return "";
+  const v = value.trim();
+  if (!v || v === "0px") return "";
+  return /^[0-9.\s]+px(\s+[0-9.]+px){0,3}$/.test(v) ? v : "";
+}
+
+/**
+ * 분할 화면 세트 순차 진행: 현재 슬롯만 강조(테두리+글로우), 나머지는 살짝 어둡게. 모든 슬롯 영상은 계속 반복 재생.
+ * 세트 진행 단계(slotDurationsSec 있음)의 메인 슬롯 오버레이에만 적용합니다.
+ */
+export function splitSlotHighlightStyle(active: boolean, pointColor: string): Record<"filter" | "boxShadow" | "zIndex", string> {
+  const color = /^#[0-9a-f]{3,8}$/i.test(pointColor) ? pointColor : "#C8F31D";
+  return active
+    ? { filter: "none", boxShadow: `0 0 0 6px ${color}, 0 0 36px 6px ${color}`, zIndex: "3" }
+    : { filter: "brightness(0.42) saturate(0.6)", boxShadow: "none", zIndex: "2" };
+}

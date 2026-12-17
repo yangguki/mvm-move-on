@@ -1,4 +1,5 @@
 import { resolveVideoStepTiming } from "./step-duration";
+import { resolveSlotDurationSec, stepHasSlotTimings, sumSlotDurationsSec, type SlotTiming } from "./split-sets";
 
 export type ProgramStatus = "draft" | "published";
 
@@ -75,6 +76,12 @@ export type Step = {
    * [1].. 은 추가 슬롯. 빈 슬롯은 "" (draft 저장은 허용, 게시는 막힘). 없으면 기존 단일 영상 단계.
    */
   slotVideoIds?: string[];
+  /**
+   * 분할 화면 세트 순차 진행(선택): 슬롯별 반복/재생 시간. slotVideoIds 와 같은 길이.
+   * 있으면 단계 시간 = 슬롯 시간 합(durationSec 에도 합을 저장, durationManual=true → 구 플레이어도 같은 총 시간).
+   * 없으면 기존처럼 모든 슬롯이 한 덩어리로 재생.
+   */
+  slotTimings?: SlotTiming[];
   screenId?: string;
   label?: string;
   text?: string;
@@ -173,6 +180,8 @@ export type PlayItem = {
   video?: Video;
   /** 분할 화면 단계의 슬롯별 영상([0] = video). 단일 영상 단계는 없음 */
   slotVideos?: Array<Video | undefined>;
+  /** 세트 순차 진행: 슬롯별 재생 시간(초). 합 = durationSec. 없으면 기존 동시 재생 */
+  slotDurationsSec?: number[];
   screenId?: string;
   label: string;
   text?: string;
@@ -292,7 +301,16 @@ export function expand(program: Program, videos: Video[] | VideoMap = []): PlayI
       text: step.text,
       next: nextPayload(step, found),
     };
-    if (step.slotVideos) item.slotVideos = step.slotVideos;
+    if (step.slotVideos) {
+      item.slotVideos = step.slotVideos;
+      if (stepHasSlotTimings(step) && stepUsesVideoSlot(program, step)) {
+        const durations = step.slotTimings!.map((timing, slot) =>
+          resolveSlotDurationSec(timing, step.slotVideos?.[slot]?.durationSec),
+        );
+        item.slotDurationsSec = durations;
+        item.durationSec = sumSlotDurationsSec(durations);
+      }
+    }
     return item;
   });
 }

@@ -116,14 +116,17 @@ export class PlaybackAudio {
     const url = resolveCountdownCueUrl(this.skin, left, this.base, this.ext);
     if (!url) return;
     this.spokenKey = key;
+    traceAudioCue({ cue: String(left), key: stepKey });
     this.playCue(url, this.defaultCue(left));
   }
 
-  /** 운동 시작 신호 */
-  go(): void {
+  /** 운동 시작 신호 (tag: 기록용, 예 "slot1") */
+  go(tag = ""): void {
     if (!this.active || this.paused) return;
     const url = resolveGoCueUrl(this.skin, this.base, this.ext);
-    if (url) this.playCue(url, defaultCountdownUrl(this.base, "go", this.ext));
+    if (!url) return;
+    traceAudioCue({ cue: "go", key: tag });
+    this.playCue(url, defaultCountdownUrl(this.base, "go", this.ext));
   }
 
   stop(): void {
@@ -235,4 +238,10 @@ export class PlaybackAudio {
     this.bgm = null;
     this.bgmUrl = "";
   }
+}
+
+/** QA·검증용 음성 트리거 기록: window.__MVN_AUDIO_TRACE__ 가 배열일 때만 push (평소에는 아무 동작 없음) */
+function traceAudioCue(entry: { cue: string; key: string }): void {
+  const trace = (globalThis as { __MVN_AUDIO_TRACE__?: unknown }).__MVN_AUDIO_TRACE__;
+  if (Array.isArray(trace)) trace.push({ at: Date.now(), ...entry });
 }

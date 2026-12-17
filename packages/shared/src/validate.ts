@@ -1,3 +1,4 @@
+import type { SlotTiming } from "./split-sets";
 import type { Group, HtmlSkinScreensMap, Program, ProgramItem, ResolvedVoicePack, SkinKind, Step, Video } from "./program";
 import { VOICE_CUE_KEYS } from "./audio";
 import { STEP_DURATION_SEC_MAX, STEP_REPEAT_COUNT_MAX, STEP_REPEAT_COUNT_MIN } from "./step-duration";
@@ -48,6 +49,27 @@ function validateStep(raw: unknown, path: string): Step {
       ids[0] = step.videoId ?? "";
       step.slotVideoIds = ids;
     }
+  }
+  if (raw.slotTimings != null) {
+    // 분할 화면 세트 순차 진행(선택). slotVideoIds 와 길이가 다르면 무시(기존 동시 재생으로 폴백)
+    if (!Array.isArray(raw.slotTimings)) throw new Error(`${path}.slotTimings는 배열이어야 해요`);
+    const timings = raw.slotTimings.map((t, slot) => {
+      const where = `${path}.slotTimings[${slot}]`;
+      if (!isRecord(t)) throw new Error(`${where} 형식이 아니에요`);
+      const sec = asNumber(t.durationSec, `${where}.durationSec`);
+      if (!Number.isInteger(sec) || sec <= 0 || sec > STEP_DURATION_SEC_MAX) throw new Error(`${where}.durationSec는 1~${STEP_DURATION_SEC_MAX} 정수예요`);
+      const timing: SlotTiming = { durationSec: sec };
+      if (t.repeatCount != null) {
+        const rc = asNumber(t.repeatCount, `${where}.repeatCount`);
+        if (!Number.isInteger(rc) || rc < STEP_REPEAT_COUNT_MIN || rc > STEP_REPEAT_COUNT_MAX) {
+          throw new Error(`${where}.repeatCount는 ${STEP_REPEAT_COUNT_MIN}~${STEP_REPEAT_COUNT_MAX} 정수예요`);
+        }
+        timing.repeatCount = rc;
+      }
+      if (t.durationManual === true) timing.durationManual = true;
+      return timing;
+    });
+    if (step.slotVideoIds && timings.length === step.slotVideoIds.length) step.slotTimings = timings;
   }
   if (raw.screenId != null) step.screenId = asString(raw.screenId, `${path}.screenId`);
   if (raw.label != null) step.label = asString(raw.label, `${path}.label`);

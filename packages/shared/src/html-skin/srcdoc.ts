@@ -148,17 +148,20 @@ const RUNTIME_SCRIPT = `
         seen[index] = 1;
         var r = el.getBoundingClientRect();
         var clipPath = "";
+        var borderRadius = "";
         try {
           var cs = window.getComputedStyle(el);
           clipPath = cs.clipPath || cs.webkitClipPath || "";
           if (clipPath === "none") clipPath = "";
+          borderRadius = cs.borderRadius || "";
         } catch (e) {}
         parent.postMessage({
           type: "mvn:html-skin-slot",
           slot: pair[1] === "data-mvn-next-video" ? "next" : "main",
           index: index,
           rect: { left: r.left, top: r.top, width: r.width, height: r.height },
-          clipPath: clipPath
+          clipPath: clipPath,
+          borderRadius: borderRadius
         }, "*");
       }
     });

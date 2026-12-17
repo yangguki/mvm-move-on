@@ -10,6 +10,8 @@ export type BuilderDirtyStep = {
   videoId: string | null;
   /** 분할 화면 슬롯별 영상([1].. 사용, [0] 은 videoId). 없으면 생략 → 기존 dirty 키와 동일 */
   slotVideoIds?: Array<string | null>;
+  /** 분할 화면 슬롯별 반복/시간 (빌더 입력 상태). 없으면 생략 → 기존 dirty 키와 동일 */
+  slotTimings?: Array<{ repeatCount?: number; seconds?: number; durationManual?: boolean } | null>;
   screenId: string | null;
   groupKey: string | null;
   groupLabel: string | null;
@@ -25,7 +27,8 @@ export function stripStaleBuilderStepVideoIds<
     const screen = screens.find((s) => s.id === step.screenId);
     if (screen && !screen.hasVideoSlot) {
       if (step.slotVideoIds) {
-        const { slotVideoIds: _drop, ...rest } = step;
+        const { slotVideoIds: _drop, ...rest } = step as T & { slotTimings?: unknown };
+        delete (rest as { slotTimings?: unknown }).slotTimings;
         return { ...rest, videoId: null } as T;
       }
       return { ...step, videoId: null };
@@ -47,6 +50,7 @@ export function normalizeBuilderDirtySteps<
       durationManual,
       videoId,
       slotVideoIds,
+      slotTimings,
       screenId,
       groupKey,
       groupLabel,
@@ -60,6 +64,13 @@ export function normalizeBuilderDirtySteps<
       durationManual: durationManual ? true : undefined,
       videoId,
       ...(slotVideoIds && slotVideoIds.some((id, slot) => slot > 0 && id) ? { slotVideoIds: slotVideoIds.map((id, slot) => (slot === 0 ? null : id || null)) } : {}),
+      ...(slotTimings && slotTimings.some(Boolean)
+        ? {
+            slotTimings: slotTimings.map((t) =>
+              t ? { repeatCount: t.repeatCount, seconds: t.seconds, durationManual: t.durationManual ? true : undefined } : null,
+            ),
+          }
+        : {}),
       screenId,
       groupKey,
       groupLabel,

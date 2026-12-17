@@ -31,6 +31,9 @@ import {
   builderDraftSnapshotKey,
   collectMissingPublishSlotVideos,
   htmlSkinScreenVideoSlots,
+  resolveBuilderSlotTiming,
+  sumSlotDurationsSec,
+  type BuilderSlotTiming,
   missingPublishSlotVideosMessage,
   type HtmlSkinVideoSlot,
   clampRepeatCount,
@@ -84,6 +87,8 @@ type Step = {
   videoId: string | null;
   /** 분할(2·3분할) 화면 슬롯별 영상. [0] 은 videoId 를 쓰고 [1].. 만 사용 (program step.slotVideoIds) */
   slotVideoIds?: Array<string | null>;
+  /** 분할 화면 슬롯별 반복/재생 시간(초) (program step.slotTimings). 단계 시간 = 슬롯 시간 합 */
+  slotTimings?: Array<BuilderSlotTiming | null>;
   screenId: string | null;
   durationUserEdited?: boolean;
   /** 영상 단계 시간(초)을 직접 입력함 — 저장됨(program step.durationManual). 영상/반복 변경에도 유지 */
@@ -153,6 +158,31 @@ function clock(total: number) {
   return `${minutes}:${String(seconds).padStart(2, "0")}`;
 }
 
+function sharedSlotTimingToBuilder(timing: NonNullable<SharedStep["slotTimings"]>[number]): BuilderSlotTiming {
+  return { repeatCount: timing.repeatCount, seconds: timing.durationSec, durationManual: timing.durationManual ? true : undefined };
+}
+
+/** 분할 화면 슬롯 i 의 영상 id (슬롯 0 = videoId) */
+function slotVideoIdOf(step: Step, slotIndex: number): string | null {
+  return (slotIndex === 0 ? step.videoId : step.slotVideoIds?.[slotIndex]) ?? null;
+}
+
+/** 분할 화면 단계의 슬롯별 반복/시간 (1분할과 같은 규칙). 분할 화면이 아니면 null */
+function resolveStepSlotTimings(
+  step: Step,
+  screen: SkinScreenListItem | undefined,
+  videos: VideoItem[],
+): Array<{ repeatCount: number; durationSec: number; durationManual: boolean }> | null {
+  const slots = htmlSkinScreenVideoSlots(screen);
+  if (slots.length < 2) return null;
+  const count = Math.max(...slots.map((slot) => slot.index)) + 1;
+  return Array.from({ length: count }, (_, slot) => {
+    const id = slotVideoIdOf(step, slot);
+    const video = id ? videos.find((v) => v.id === id) : undefined;
+    return resolveBuilderSlotTiming(step.slotTimings?.[slot], video?.durationSec, screen?.defaultDurationSec);
+  });
+}
+
 function fromShared(program: SharedProgram): Step[] {
   const out: Step[] = [];
   for (const item of program.items) {
@@ -167,6 +197,7 @@ function fromShared(program: SharedProgram): Step[] {
           durationManual: step.durationManual ? true : undefined,
           videoId: step.videoId ?? null,
           slotVideoIds: step.slotVideoIds ? step.slotVideoIds.map((id) => id || null) : undefined,
+          slotTimings: step.slotTimings ? step.slotTimings.map(sharedSlotTimingToBuilder) : undefined,
           screenId: step.screenId ?? null,
           groupKey: item.id,
           groupLabel: item.id,
@@ -183,6 +214,7 @@ function fromShared(program: SharedProgram): Step[] {
         durationManual: item.durationManual ? true : undefined,
         videoId: item.videoId ?? null,
         slotVideoIds: item.slotVideoIds ? item.slotVideoIds.map((id) => id || null) : undefined,
+        slotTimings: item.slotTimings ? item.slotTimings.map(sharedSlotTimingToBuilder) : undefined,
         screenId: item.screenId ?? null,
         groupKey: null,
         groupLabel: null,
@@ -384,8 +416,18 @@ export function builderStepToShared(
     out.slotVideoIds = Array.from({ length: count }, (_, slot) =>
       slot === 0 ? (step.videoId ?? "") : (step.slotVideoIds?.[slot] ?? ""),
     );
+    // 세트 순차 진행: 슬롯별 반복/시간, 단계 시간 = 합 (구 플레이어도 같은 총 시간이 되도록 durationManual)
+    const timings = resolveStepSlotTimings(step, screen, opts.videos) ?? [];
+    out.slotTimings = timings.map((t) => ({
+      repeatCount: t.repeatCount,
+      durationSec: t.durationSec,
+      ...(t.durationManual ? { durationManual: true } : {}),
+    }));
+    out.durationSec = sumSlotDurationsSec(timings.map((t) => t.durationSec));
+    out.durationManual = true;
   }
-  if (sharedType === "exercise" && repeatCount != null) out.repeatCount = repeatCount;
+  // 세트 순차 진행 단계는 단계 repeatCount 를 두지 않음 (슬롯별 repeatCount 사용)
+  if (sharedType === "exercise" && repeatCount != null && !out.slotTimings) out.repeatCount = repeatCount;
   if (hasVideoSlot && video && video.durationSec > 0 && step.durationManual) out.durationManual = true;
   return out;
 }
@@ -639,6 +681,19 @@ export function BuilderScreen({
     });
   }, [isHtmlSkin, skinScreens, name, selectedSkinSlug, skinOptions]);
 
+  // 분할 화면 단계: 로드 후 단계 시간(seconds)을 슬롯 시간 합으로 맞춤 (저장 안 된 변경으로 보지 않음)
+  useEffect(() => {
+    if (!isHtmlSkin || !skinScreens.length) return;
+    setSteps((current) => {
+      const next = current.map(withSplitSeconds);
+      if (!next.some((step, index) => step !== current[index])) return current;
+      const wasDirty = draftSnapshotKey(name, selectedSkinSlug, skinOptions, current) !== snapshot.current;
+      if (!wasDirty) snapshot.current = draftSnapshotKey(name, selectedSkinSlug, skinOptions, next);
+      return next;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isHtmlSkin, skinScreens, videos, name, selectedSkinSlug, skinOptions]);
+
   const draftKey = useMemo(
     () => draftSnapshotKey(name, selectedSkinSlug, skinOptions, steps),
     [steps, name, skinOptions, selectedSkinSlug],
@@ -877,7 +932,44 @@ export function BuilderScreen({
       normalized.seconds = clampStepDurationSec(normalized.seconds);
       if (normalized.durationUserEdited !== false) normalized.durationUserEdited = true;
     }
-    setSteps((current) => current.map((step, stepIndex) => (stepIndex === index ? { ...step, ...normalized } : step)));
+    setSteps((current) =>
+      current.map((step, stepIndex) => (stepIndex === index ? withSplitSeconds({ ...step, ...normalized }) : step)),
+    );
+  }
+
+  /** 분할 화면 단계: 단계 시간(seconds) = 슬롯 시간 합으로 맞춤 (타임라인·총 시간 표시용) */
+  function withSplitSeconds(step: Step): Step {
+    if (!isHtmlSkin) return step;
+    const screen = step.screenId ? skinScreens.find((s) => s.id === step.screenId) : undefined;
+    const timings = resolveStepSlotTimings(step, screen, videos);
+    if (!timings) return step;
+    const seconds = sumSlotDurationsSec(timings.map((t) => t.durationSec));
+    return seconds === step.seconds ? step : { ...step, seconds };
+  }
+
+  /** 분할 화면 슬롯 반복/시간 변경 (1분할 반복·시간 입력과 같은 규칙) */
+  function patchSlotTiming(slotIndex: number, change: "repeat" | "seconds" | "reset", value?: number) {
+    if (!current) return;
+    const timings = resolveStepSlotTimings(current, currentScreen, videos);
+    const cur = timings?.[slotIndex];
+    if (!cur) return;
+    const id = slotVideoIdOf(current, slotIndex);
+    const videoSec = (id ? videos.find((v) => v.id === id)?.durationSec : undefined) ?? 0;
+    let next: BuilderSlotTiming;
+    if (change === "repeat") {
+      const repeatCount = clampRepeatCount(value ?? cur.repeatCount);
+      next = cur.durationManual
+        ? { repeatCount, seconds: cur.durationSec, durationManual: true }
+        : { repeatCount, seconds: computeVideoStepDurationSec(repeatCount, videoSec), durationManual: undefined };
+    } else if (change === "seconds") {
+      next = { repeatCount: cur.repeatCount, seconds: clampStepDurationSec(value ?? cur.durationSec), durationManual: true };
+    } else {
+      next = { repeatCount: cur.repeatCount, seconds: computeVideoStepDurationSec(cur.repeatCount, videoSec), durationManual: undefined };
+    }
+    const list = [...(current.slotTimings ?? [])];
+    while (list.length < (timings?.length ?? 0)) list.push(null);
+    list[slotIndex] = next;
+    update(selected, { slotTimings: list });
   }
 
   function timingForScreenChange(
@@ -1311,6 +1403,7 @@ export function BuilderScreen({
   const currentScreenMissing = isHtmlSkin && !!current && stepScreenMissing(current, skinScreens);
   const currentVideoMissing = isHtmlSkin && !!current && stepVideoMissing(current, skinScreens);
   const currentSlots = isHtmlSkin ? screenVideoSlots(currentScreen) : [];
+  const currentSlotTimings = current && currentSlots.length >= 2 ? resolveStepSlotTimings(current, currentScreen, videos) : null;
   const showExerciseVideo = isHtmlSkin ? !!currentScreen?.hasVideoSlot : current?.kind === "exercise";
   const pickedVideo = current?.videoId ? videos.find((video) => video.id === current.videoId) : undefined;
   const useRepeatCountInput =
@@ -1341,6 +1434,80 @@ export function BuilderScreen({
         durationSec: step.seconds,
         videoDurationSec: video.durationSec,
       }),
+    );
+  }
+
+  /** 분할 화면 슬롯 하나의 반복 횟수 + 재생 시간(초) (1분할 영상 단계와 같은 규칙) */
+  function renderSlotTiming(slot: HtmlSkinVideoSlot) {
+    if (!current) return null;
+    const timing = currentSlotTimings?.[slot.index];
+    if (!timing) return null;
+    const id = slotVideoIdOf(current, slot.index);
+    const video = id ? videos.find((v) => v.id === id) : undefined;
+    const hasVideoLen = !!video && video.durationSec > 0;
+    return (
+      <div data-testid={`builder-slot-timing-${slot.index}`} style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 6, width: "100%" }}>
+        {hasVideoLen ? (
+          <>
+            <span className="label">{slot.label} 반복 횟수</span>
+            <div className="stepper">
+              <button type="button" aria-label={`${slot.label} 반복 줄이기`} onClick={() => patchSlotTiming(slot.index, "repeat", timing.repeatCount - 1)}>
+                <Minus className="i" aria-hidden />
+              </button>
+              <input
+                className="input"
+                type="number"
+                min={1}
+                max={99}
+                step={1}
+                aria-label={`${slot.label} 반복 횟수`}
+                data-testid={`builder-slot-repeat-${slot.index}`}
+                style={{ width: 56, textAlign: "center" }}
+                value={timing.repeatCount}
+                onChange={(event) => {
+                  const raw = Number(event.target.value);
+                  if (Number.isFinite(raw) && raw >= 1) patchSlotTiming(slot.index, "repeat", raw);
+                }}
+              />
+              <button type="button" aria-label={`${slot.label} 반복 늘리기`} onClick={() => patchSlotTiming(slot.index, "repeat", timing.repeatCount + 1)}>
+                <Plus className="i" aria-hidden />
+              </button>
+            </div>
+            <small>
+              {timing.durationManual
+                ? `직접 입력 ${timing.durationSec}초 (영상 ${video!.durationSec}초 × ${timing.repeatCount}회 = ${computeVideoStepDurationSec(timing.repeatCount, video!.durationSec)}초)`
+                : `영상 ${video!.durationSec}초 × ${timing.repeatCount}회 = ${timing.durationSec}초`}
+            </small>
+          </>
+        ) : (
+          <small>영상 길이를 알 수 없어요 · 재생 시간을 직접 입력해 주세요</small>
+        )}
+        <span className="label">{slot.label} 재생 시간(초)</span>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          <input
+            className="input"
+            type="number"
+            inputMode="numeric"
+            min={1}
+            max={3600}
+            step={1}
+            aria-label={`${slot.label} 재생 시간(초)`}
+            data-testid={`builder-slot-seconds-${slot.index}`}
+            style={{ width: 88, textAlign: "center" }}
+            value={timing.durationSec}
+            onChange={(event) => {
+              const raw = Number(event.target.value);
+              if (Number.isFinite(raw) && raw >= 1) patchSlotTiming(slot.index, "seconds", Math.floor(raw));
+            }}
+          />
+          <span>초</span>
+          {hasVideoLen ? (
+            <button type="button" className="btn btn-secondary btn-sm" disabled={!timing.durationManual} onClick={() => patchSlotTiming(slot.index, "reset")}>
+              영상 길이로 되돌리기
+            </button>
+          ) : null}
+        </div>
+      </div>
     );
   }
 
@@ -1501,10 +1668,14 @@ export function BuilderScreen({
       }
     }
     const slotVideoUrls = slotUrlsOf(current);
+    // 분할 화면 세트 진행: 미리보기는 1세트(첫 칸) 기준
+    const previewScreen = current.screenId ? skinScreens.find((item) => item.id === current.screenId) : undefined;
+    const previewSlotTimings = resolveStepSlotTimings(current, previewScreen, videos);
+    const firstSlotSec = previewSlotTimings?.[0]?.durationSec;
     const tokens: HtmlSkinTokenMap = {
       label: current.label,
-      remainingSec: current.seconds,
-      totalSec: current.seconds,
+      remainingSec: firstSlotSec ?? current.seconds,
+      totalSec: firstSlotSec ?? current.seconds,
       "next.label": nextLabel,
       "next.afterRest": afterRest,
       round: 1,
@@ -1512,7 +1683,7 @@ export function BuilderScreen({
       stepIndex: selected + 1,
       stepTotal: steps.length,
       set: 1,
-      setTotal: 1,
+      setTotal: previewSlotTimings?.length ?? 1,
       "program.name": name,
       logoUrl: String(skinOptions.logoUrl ?? ""),
       pointColor: skinOptions.pointColor ?? "#C8F31D",
@@ -1535,7 +1706,7 @@ export function BuilderScreen({
         ? "allow-scripts allow-same-origin"
         : "";
     return { srcdoc, key, sandbox };
-  }, [isHtmlSkin, current, selected, steps, videoMap, name, skinOptions, skinScreens]);
+  }, [isHtmlSkin, current, selected, steps, videoMap, name, skinOptions, skinScreens, videos]);
 
   useEffect(() => {
     if (!isHtmlSkin || !htmlPreview) return;
@@ -2283,7 +2454,7 @@ export function BuilderScreen({
                             setR2FolderPickError("");
                           }}
                         />
-                        {(() => {
+                        {currentSlots.length >= 2 && currentSlots[0] ? renderSlotTiming(currentSlots[0]) : (() => {
                           const picked = videos.find((video) => video.id === current.videoId);
                           return picked ? (
                             <>
@@ -2433,6 +2604,7 @@ export function BuilderScreen({
                                     R2 폴더에서 찾아보기
                                   </button>
                                 ) : null}
+                                {renderSlotTiming(slot)}
                               </div>
                             </div>
                           </div>
@@ -2440,8 +2612,12 @@ export function BuilderScreen({
                       })
                   : null}
                 {showExerciseVideo && currentSlots.length >= 2 ? (
-                  <small style={{ display: "block", marginTop: -4, marginBottom: 8 }}>
-                    분할 화면: 모든 칸 영상이 함께 시작해 단계가 끝날 때까지 반복돼요. 단계 시간은 {currentSlots[0]?.label ?? "01"} 칸 영상 기준이에요.
+                  <small style={{ display: "block", marginTop: -4, marginBottom: 8 }} data-testid="builder-split-total">
+                    세트 순차 진행: {currentSlots.map((slot) => slot.label).join(" → ")} · 모든 칸 영상은 계속 반복되고 현재 세트 칸만 강조돼요.
+                    <br />
+                    단계 시간 ={" "}
+                    {currentSlots.map((slot) => `${slot.label} ${currentSlotTimings?.[slot.index]?.durationSec ?? 0}초`).join(" + ")} ={" "}
+                    {sumSlotDurationsSec(currentSlots.map((slot) => currentSlotTimings?.[slot.index]?.durationSec ?? 0))}초
                   </small>
                 ) : null}
                 <div className="field">

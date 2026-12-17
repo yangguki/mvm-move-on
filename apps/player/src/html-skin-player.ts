@@ -12,11 +12,13 @@ import {
   computeHtmlSkinSlotOverlayBox,
   directMediaSlotOverlayCss,
   htmlSkinSlotKey,
+  normalizeHtmlSkinSlotBorderRadius,
   normalizeHtmlSkinSlotClipPath,
+  resolveSplitSlotTick,
+  splitSlotHighlightStyle,
   resolvePlayStepNav,
   resolveStepScreen,
   screenHasNextVideoSlot,
-  shouldPlayCountdownForStep,
   youtubeCoverTransform,
   youtubeThumbnailUrl,
   youtubeWrapperSlotOverlayCss,
@@ -27,6 +29,7 @@ import {
   type SkinScreenSnapshot,
 } from "@mvn/shared";
 import { PlaybackAudio } from "./playback-audio";
+import { stepStartGoTag, tickAudioCues } from "./split-set-audio";
 import { loadYouTubeIframeApi, youtubePlayerVars, type YouTubeIframeApi } from "./youtube-iframe-api";
 
 type HtmlSkinProgram = PublishedSnapshot & {
@@ -35,7 +38,7 @@ type HtmlSkinProgram = PublishedSnapshot & {
   publishedAt: string;
 };
 
-type SlotRect = { left: number; top: number; width: number; height: number; clipPath?: string };
+type SlotRect = { left: number; top: number; width: number; height: number; clipPath?: string; borderRadius?: string };
 
 type SlotMount = {
   slot: "main" | "next";
@@ -88,6 +91,8 @@ export class HtmlSkinPlayer {
   private tickLeft = 0;
   private tickItem: PlayItem | null = null;
   private tickPlayIndex = 0;
+  /** 분할 화면 세트 순차 진행: 현재 슬롯(0..). slotDurationsSec 없는 단계는 항상 0 */
+  private activeSlot = 0;
   private currentScreen: SkinScreenSnapshot | null = null;
   private currentItem: PlayItem | null = null;
   private mountGeneration = 0;
@@ -109,7 +114,9 @@ export class HtmlSkinPlayer {
       if (this.playbackCountdownStartGen !== this.mountGeneration) return;
       if (!this.paused) {
         // 운동 단계 시작 신호(go). 5초 이하 단계는 카운트다운 숫자와 겹치지 않게 생략
-        if (this.tickItem?.type === "exercise" && this.tickItem.durationSec > 5) this.audio.go();
+        // 세트 순차 진행 단계는 첫 슬롯(1set) 길이 기준
+        const goTag = stepStartGoTag(this.tickItem);
+        if (goTag) this.audio.go(goTag);
         this.startTickTimer();
       }
     },
@@ -345,6 +352,7 @@ export class HtmlSkinPlayer {
         width: rect.width,
         height: rect.height,
         clipPath: normalizeHtmlSkinSlotClipPath(ev.data.clipPath),
+        borderRadius: normalizeHtmlSkinSlotBorderRadius(ev.data.borderRadius),
       };
     }
     this.positionSlotMounts();
@@ -398,18 +406,48 @@ export class HtmlSkinPlayer {
         this.showStep(this.tickPlayIndex + 1);
         return;
       }
+      this.advanceSplitSlot();
       this.cueCountdown();
       const t = this.buildTokens(this.tickItem!, this.tickLeft);
       this.postTokens(t);
     }, 1000);
   }
 
-  /** 남은 시간이 1~5초면 카운트다운 숫자 음성 (프로그램 음성 팩 > 기본 음성) */
+  /** 분할 화면 세트 순차 진행: 슬롯이 바뀌는 순간 GO + 하이라이트 이동 (slotDurationsSec 없는 단계는 아무것도 안 함) */
+  private advanceSplitSlot(): void {
+    const durations = this.tickItem?.slotDurationsSec;
+    if (!durations) return;
+    const slot = resolveSplitSlotTick(durations, this.tickLeft).slot;
+    if (slot !== this.activeSlot) {
+      this.activeSlot = slot;
+      this.applySplitHighlight();
+    }
+    const cue = tickAudioCues(this.tickItem, this.tickLeft, this.mountGeneration);
+    if (cue.go) this.audio.go(cue.go);
+  }
+
+  /** 남은 시간이 1~5초면 카운트다운 숫자 음성 (프로그램 음성 팩 > 기본 음성). 세트 진행 단계는 슬롯마다 */
   private cueCountdown(): void {
-    if (this.tickLeft < 1 || this.tickLeft > 5) return;
-    // 카운트다운 숫자 음성(기본 음성·음성 팩 모두)은 운동 단계에만
-    if (!shouldPlayCountdownForStep(this.program?.skin, this.tickItem?.type)) return;
-    this.audio.countdown(`${this.mountGeneration}`, this.tickLeft);
+    // 카운트다운 숫자 음성(기본 음성·음성 팩 모두)은 운동 단계에만 (규칙: split-set-audio.ts)
+    const cue = tickAudioCues(this.tickItem, this.tickLeft, this.mountGeneration);
+    if (cue.countdown) this.audio.countdown(cue.countdown.key, cue.countdown.left);
+  }
+
+  /** 세트 진행 단계: 현재 슬롯만 강조, 나머지는 어둡게 (메인 슬롯 오버레이만) */
+  private applySplitHighlight(): void {
+    if (!this.currentItem?.slotDurationsSec) return;
+    const point = String(this.program?.skin.options.pointColor ?? "#C8F31D");
+    this.slotMounts.forEach((mount) => {
+      if (mount.slot !== "main") return;
+      const index = mount.slotIndex ?? 0;
+      const style = splitSlotHighlightStyle(index === this.activeSlot, point);
+      mount.el.style.filter = style.filter;
+      mount.el.style.boxShadow = style.boxShadow;
+      mount.el.style.zIndex = style.zIndex;
+      mount.el.style.transition = "filter .25s ease, box-shadow .25s ease";
+      mount.el.style.borderRadius = this.slotRects[htmlSkinSlotKey("main", index)]?.borderRadius ?? "";
+      mount.el.dataset.slotActive = index === this.activeSlot ? "1" : "0";
+    });
   }
 
   private showStep(playIndex: number): void {
@@ -452,6 +490,7 @@ export class HtmlSkinPlayer {
       this.iframe.srcdoc = buildHtmlSkinSrcdoc(FALLBACK_HTML, FALLBACK_CSS, origins);
     }
     const remaining = item.durationSec;
+    this.activeSlot = 0;
     this.tickItem = item;
     this.tickPlayIndex = playIndex;
     this.tickLeft = remaining;
@@ -484,10 +523,19 @@ export class HtmlSkinPlayer {
     const prog = this.program!;
     const next = item.next;
     const meta = parseHtmlSkinStepText(item.text);
+    // 세트 순차 진행: SET = 현재 슬롯 번호, 남은 초 = 현재 슬롯 남은 시간
+    let slotTotalSec = item.durationSec;
+    if (item.slotDurationsSec) {
+      const tick = resolveSplitSlotTick(item.slotDurationsSec, remainingSec);
+      meta.set = tick.slot + 1;
+      meta.setTotal = item.slotDurationsSec.length;
+      slotTotalSec = item.slotDurationsSec[tick.slot] ?? item.durationSec;
+      remainingSec = tick.slotRemainingSec;
+    }
     return {
       label: item.label,
       remainingSec,
-      totalSec: item.durationSec,
+      totalSec: slotTotalSec,
       "next.label": next?.label ?? "",
       "next.afterRest": next?.afterRest ?? false,
       [HTML_SKIN_NEXT_HAS_VIDEO_TOKEN]: Boolean(next?.video?.url?.trim()),
@@ -724,6 +772,11 @@ export class HtmlSkinPlayer {
     delete video.dataset.slot;
     delete video.dataset.kind;
     delete video.dataset.slotIndex;
+    delete video.dataset.slotActive;
+    video.style.filter = "";
+    video.style.boxShadow = "";
+    video.style.borderRadius = "";
+    video.style.transition = "";
     video.style.display = "none";
     video.style.width = "0";
     video.style.height = "0";
@@ -739,6 +792,10 @@ export class HtmlSkinPlayer {
   private preparePooledVideoForSlot(video: HTMLVideoElement, slot: "main" | "next"): void {
     video.dataset.slot = slot;
     delete video.dataset.slotIndex;
+    delete video.dataset.slotActive;
+    video.style.filter = "";
+    video.style.boxShadow = "";
+    video.style.borderRadius = "";
     video.dataset.kind = "video";
     video.controls = false;
     video.muted = true;
@@ -901,5 +958,6 @@ export class HtmlSkinPlayer {
         this.applyYtCover(wrapper, Math.round(slot.width), Math.round(slot.height), iframe);
       }
     });
+    this.applySplitHighlight();
   }
 }
