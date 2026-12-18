@@ -23,6 +23,7 @@ import {
 } from "@/lib/skin-beta-client";
 import { CheckCircle2, FileArchive, ImagePlus, RefreshCw, Sparkles, Upload } from "lucide-react";
 import { SkinCardThumbnail, type SkinPreviewScreen } from "../skin-card-thumbnail";
+import { SkinBetaFreeEditor } from "./skin-beta-free-editor";
 
 type ExistingSkinSummary = { id: string; slug: string; name: string };
 
@@ -49,6 +50,7 @@ function slotBadgeText(screen: SkinBetaTemplateScreen): string {
 }
 
 export function SkinBetaView() {
+  const [mode, setMode] = useState<"template" | "free">("template");
   const [existingSkins, setExistingSkins] = useState<ExistingSkinSummary[]>([]);
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
@@ -343,7 +345,7 @@ export function SkinBetaView() {
                 color: "var(--accent-ink, #3f5c00)",
               }}
             >
-              1단계 · 표준 가이드 모드
+              {mode === "template" ? "1단계 · 표준 템플릿형" : "2단계 · 자유 디자인 모드"}
             </span>
           </div>
           <p>
@@ -357,6 +359,46 @@ export function SkinBetaView() {
         </div>
       </div>
 
+      {/* 모드 전환 탭: 1단계 표준 템플릿형 / 2단계 자유 디자인 */}
+      <div
+        role="tablist"
+        aria-label="스킨 추가 모드"
+        style={{
+          display: "inline-flex",
+          gap: 6,
+          padding: 4,
+          borderRadius: 10,
+          background: "var(--surface)",
+          border: "1px solid var(--border)",
+          marginBottom: 16,
+        }}
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === "template"}
+          data-testid="beta-mode-template"
+          className={mode === "template" ? "btn btn-primary btn-sm" : "btn btn-secondary btn-sm"}
+          onClick={() => setMode("template")}
+        >
+          표준 템플릿형
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === "free"}
+          data-testid="beta-mode-free"
+          className={mode === "free" ? "btn btn-primary btn-sm" : "btn btn-secondary btn-sm"}
+          onClick={() => setMode("free")}
+        >
+          자유 디자인 (직접 배치)
+        </button>
+      </div>
+
+      {mode === "free" ? (
+        <SkinBetaFreeEditor existingSkins={existingSkins} onRegistered={() => void loadExistingSkins()} />
+      ) : (
+        <>
       {/* 1. 기본 정보 & 템플릿 */}
       <div className="card" style={{ padding: 20, marginBottom: 16 }}>
         <h2 style={{ fontSize: 15, fontWeight: 700, margin: "0 0 14px" }}>1. 스킨 기본 정보 & 기준 템플릿</h2>
@@ -793,6 +835,8 @@ export function SkinBetaView() {
           </button>
         </div>
       </div>
+        </>
+      )}
     </>
   );
 }

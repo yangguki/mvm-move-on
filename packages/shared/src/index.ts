@@ -4,6 +4,7 @@ export * from "./program";
 export * from "./step-duration";
 export * from "./split-sets";
 export * from "./skin-beta";
+export * from "./skin-beta-free";
 export * from "./validate";
 export * from "./audio";
 export * from "./default-audio";
