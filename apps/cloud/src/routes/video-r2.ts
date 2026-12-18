@@ -1,3 +1,4 @@
+import { rewriteVideoForLocalHost, rewriteVideoUrlForLocalHost } from "./video-assets";
 import { parseR2VideoUploadFolder } from "@mvn/shared/r2-upload-folder";
 import { videoDisplayNameFromFileName } from "@mvn/shared/video-name";
 import { validateVideoInput } from "@mvn/shared/validate";
@@ -18,6 +19,7 @@ import {
 } from "../r2-videos";
 import { resolveTargetFolder, uploadPrefixForFolder } from "./folders";
 import { type VideoDbRow, presentVideo } from "./video-db";
+import { isLocalRequestHost, localVideoAssetUrlForKey } from "./video-assets";
 
 const LIST_LIMIT = 100;
 
@@ -33,13 +35,15 @@ export async function insertRegisteredR2Video(
     thumbnailUrl?: string;
     /** 등록할 폴더 (NULL/생략 = 최상위) */
     folderId?: string | null;
+    /** 저장할 재생 URL 을 직접 지정 (로컬 호스트: /api/videos/assets/...) */
+    playbackUrl?: string | null;
   } = {},
 ): Promise<VideoDbRow> {
   const publicBase = (env.R2_PUBLIC_BASE_URL ?? "").trim();
-  if (!publicBase) {
+  if (!overrides.playbackUrl && !publicBase) {
     throw new Error("R2_PUBLIC_BASE_URL이 설정되지 않아 재생 URL을 만들 수 없어요");
   }
-  const url = publicUrlForKey(publicBase, key);
+  const url = overrides.playbackUrl || publicUrlForKey(publicBase, key);
   if (!url) {
     throw new Error("R2_PUBLIC_BASE_URL이 설정되지 않아 재생 URL을 만들 수 없어요");
   }
@@ -151,12 +155,13 @@ export async function handleVideoUpload(request: Request, env: CloudEnv): Promis
     customMetadata: { originalName: fileName },
   });
 
-  const publicUrl = publicUrlForKey(env.R2_PUBLIC_BASE_URL, key);
+  const localPlaybackUrl = isLocalRequestHost(url.hostname) ? localVideoAssetUrlForKey(key) : null;
+  const publicUrl = localPlaybackUrl ?? publicUrlForKey(env.R2_PUBLIC_BASE_URL, key);
   const payload: Record<string, unknown> = {
     key,
     size: contentLength,
     uploaded: uploadedIso,
-    url: publicUrl,
+    url: publicUrl ? rewriteVideoUrlForLocalHost(publicUrl, env.R2_PUBLIC_BASE_URL, request) : publicUrl,
   };
 
   if (url.searchParams.get("register") === "1") {
@@ -168,8 +173,9 @@ export async function handleVideoUpload(request: Request, env: CloudEnv): Promis
       const row = await insertRegisteredR2Video(env, key, contentLength, {
         ...overrides,
         name: videoDisplayNameFromFileName(fileName),
+        playbackUrl: localPlaybackUrl,
       });
-      payload.video = presentVideo(row);
+      payload.video = rewriteVideoForLocalHost(presentVideo(row), env.R2_PUBLIC_BASE_URL, request);
     } catch (error) {
       return nestError(error instanceof Error ? error.message : "영상 등록에 실패했어요", 400);
     }
@@ -225,7 +231,7 @@ export async function handleVideoBucketList(request: Request, env: CloudEnv): Pr
       key: obj.key,
       size: obj.size,
       uploaded: obj.uploaded.toISOString(),
-      url: itemUrl,
+      url: itemUrl ? rewriteVideoUrlForLocalHost(itemUrl, publicBase, request) : itemUrl,
       registeredVideoId: itemUrl ? (urlToId.get(itemUrl) ?? null) : null,
     };
   });
@@ -276,25 +282,27 @@ export async function handleVideoBucketRegister(request: Request, env: CloudEnv)
     thumbnailUrl?: string;
   };
 
+  const localPlaybackUrl = isLocalRequestHost(new URL(request.url).hostname) ? localVideoAssetUrlForKey(key) : null;
   const publicBase = (env.R2_PUBLIC_BASE_URL ?? "").trim();
-  if (!publicBase) {
+  if (!localPlaybackUrl && !publicBase) {
     return nestError("R2_PUBLIC_BASE_URL이 설정되지 않아 재생 URL을 만들 수 없어요", 400);
   }
-  const url = publicUrlForKey(publicBase, key);
+  const url = localPlaybackUrl ?? publicUrlForKey(publicBase, key);
   const existing = url ? await first<VideoDbRow>(env.DB, `SELECT * FROM videos WHERE url = ? LIMIT 1`, url) : null;
   if (existing) {
-    return json(presentVideo(existing), 200);
+    return json(rewriteVideoForLocalHost(presentVideo(existing), env.R2_PUBLIC_BASE_URL, request), 200);
   }
 
   try {
     const row = await insertRegisteredR2Video(env, key, head.size, {
+      playbackUrl: localPlaybackUrl,
       name: b.name,
       durationSec: b.durationSec,
       width: b.width,
       height: b.height,
       thumbnailUrl: b.thumbnailUrl,
     });
-    return json(presentVideo(row), 201);
+    return json(rewriteVideoForLocalHost(presentVideo(row), env.R2_PUBLIC_BASE_URL, request), 201);
   } catch (error) {
     return nestError(error instanceof Error ? error.message : "영상 등록에 실패했어요", 400);
   }

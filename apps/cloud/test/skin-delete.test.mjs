@@ -98,7 +98,9 @@ test("rule: in-use wins, last builtin blocked, builtin otherwise allowed", () =>
   assert.equal(skinDeleteBlockReason({ isBuiltin: true, builtinCount: 6, programCount: 0, deviceCount: 0 }), null);
   assert.equal(skinDeleteBlockReason({ isBuiltin: true, builtinCount: 1, programCount: 0, deviceCount: 0 }), "last_builtin");
   assert.equal(skinDeleteBlockReason({ isBuiltin: true, builtinCount: 1, programCount: 1, deviceCount: 0 }), "in_use");
-  assert.equal(skinDeleteBlockReason({ isBuiltin: false, builtinCount: 0, programCount: 0, deviceCount: 2 }), "in_use");
+  // 예전 TV(devices.skin_id) 연결은 더 이상 삭제를 막지 않는다
+  assert.equal(skinDeleteBlockReason({ isBuiltin: false, builtinCount: 0, programCount: 0, deviceCount: 2 }), null);
+  assert.equal(skinDeleteBlockReason({ isBuiltin: true, builtinCount: 1, programCount: 0, deviceCount: 2 }), "last_builtin");
   assert.equal(skinDeleteBlockReason({ isBuiltin: false, builtinCount: 0, programCount: 0, deviceCount: 0 }), null);
 });
 
@@ -133,7 +135,7 @@ test("last builtin skin is blocked with guidance and nothing is deleted", async 
   assert.equal((await del(env, "qa-custom")).status, 200);
 });
 
-test("skin used by a program or a TV is blocked with 409", async () => {
+test("skin used by a program is blocked with 409; a TV-only reference does not block", async () => {
   const env = await createEnv();
   addSkin(env, "qa-prog");
   addSkin(env, "qa-tv");
@@ -152,10 +154,78 @@ test("skin used by a program or a TV is blocked with 409", async () => {
   const r1 = await del(env, "qa-prog");
   assert.equal(r1.status, 409);
   assert.equal((await r1.json()).reason, "in_use");
-  const r2 = await del(env, "qa-tv");
-  assert.equal(r2.status, 409);
-  assert.equal((await r2.json()).deviceCount, 1);
   assert.equal(count(env, `SELECT COUNT(*) FROM skins WHERE id IN ('qa-prog','qa-tv')`), 2);
   assert.equal(count(env, `SELECT COUNT(*) FROM skin_screens WHERE skin_id = 'qa-prog'`), 1);
 });
 
+test("skin referenced only by devices.skin_id is deleted and its TV moves to the fallback skin", async () => {
+  const env = await createEnv();
+  addSkin(env, "qa-tv");
+  addSkin(env, "qa-other");
+  addSkin(env, "qa-builtin", { builtin: 1 });
+  addSkin(env, "qa-builtin-2", { builtin: 1 });
+  addScreen(env, "s1", "qa-tv");
+  env.sql.run(
+    `INSERT INTO stores (id, name, code, created_at, updated_at) VALUES ('st1', 'QA-TEST 지점', 'QAT', '2026-01-01', '2026-01-01')`,
+  );
+  env.sql.run(
+    `INSERT INTO devices (id, store_id, skin_id, name, code, status, status_label, app_version, seen_label, created_at, updated_at) VALUES ('d1', 'st1', 'qa-tv', 'QA TV', 'TV-QAT1', 'ok', 'ok', '1', '방금 전', '2026-01-01', '2026-01-01')`,
+  );
+  const r = await del(env, "qa-tv");
+  assert.equal(r.status, 200);
+  const body = await r.json();
+  assert.equal(body.reassignedDevices, 1);
+  assert.equal(body.fallbackSkinId, "qa-builtin");
+  assert.equal(count(env, `SELECT COUNT(*) FROM skins WHERE id = 'qa-tv'`), 0);
+  assert.equal(count(env, `SELECT COUNT(*) FROM skin_screens WHERE skin_id = 'qa-tv'`), 0);
+  assert.equal(count(env, `SELECT COUNT(*) FROM devices WHERE id = 'd1' AND skin_id = 'qa-builtin'`), 1);
+  assert.equal(count(env, `SELECT COUNT(*) FROM devices`), 1);
+});
+
+test("inactive builtin fallback is skipped in favour of an active builtin", async () => {
+  const env = await createEnv();
+  addSkin(env, "qa-tv");
+  addSkin(env, "qa-b-old", { builtin: 1 });
+  env.sql.run(`UPDATE skins SET is_active = 0, created_at = '2025-01-01' WHERE id = 'qa-b-old'`);
+  addSkin(env, "qa-b-active", { builtin: 1 });
+  env.sql.run(
+    `INSERT INTO stores (id, name, code, created_at, updated_at) VALUES ('st1', 'QA-TEST 지점', 'QAT', '2026-01-01', '2026-01-01')`,
+  );
+  env.sql.run(
+    `INSERT INTO devices (id, store_id, skin_id, name, code, status, status_label, app_version, seen_label, created_at, updated_at) VALUES ('d1', 'st1', 'qa-tv', 'QA TV', 'TV-QAT1', 'ok', 'ok', '1', '방금 전', '2026-01-01', '2026-01-01')`,
+  );
+  const r = await del(env, "qa-tv");
+  assert.equal(r.status, 200);
+  assert.equal((await r.json()).fallbackSkinId, "qa-b-active");
+});
+
+test("builtin skin referenced by a TV can be deleted when another builtin remains; TV moves to that builtin", async () => {
+  const env = await createEnv();
+  addSkin(env, "qa-b1", { builtin: 1 });
+  addSkin(env, "qa-b2", { builtin: 1 });
+  env.sql.run(
+    `INSERT INTO stores (id, name, code, created_at, updated_at) VALUES ('st1', 'QA-TEST 지점', 'QAT', '2026-01-01', '2026-01-01')`,
+  );
+  env.sql.run(
+    `INSERT INTO devices (id, store_id, skin_id, name, code, status, status_label, app_version, seen_label, created_at, updated_at) VALUES ('d1', 'st1', 'qa-b1', 'QA TV', 'TV-QAT1', 'ok', 'ok', '1', '방금 전', '2026-01-01', '2026-01-01')`,
+  );
+  assert.equal((await del(env, "qa-b1")).status, 200);
+  assert.equal(count(env, `SELECT COUNT(*) FROM devices WHERE skin_id = 'qa-b2'`), 1);
+  // 마지막 builtin 은 TV 가 없어도 여전히 막힌다
+  assert.equal((await del(env, "qa-b2")).status, 409);
+  assert.equal(count(env, `SELECT COUNT(*) FROM devices WHERE skin_id = 'qa-b2'`), 1);
+});
+
+
+test("inactive beta-registered skin (is_active = 0) with 19 screens can be deleted; screens go with it", async () => {
+  const env = await createEnv();
+  addSkin(env, "qa-b", { builtin: 1 });
+  addSkin(env, "qa-beta-inactive");
+  env.sql.run(`UPDATE skins SET is_active = 0 WHERE id = 'qa-beta-inactive'`);
+  for (let i = 0; i < 19; i += 1) addScreen(env, `beta-s${i}`, "qa-beta-inactive");
+  const r = await del(env, "qa-beta-inactive");
+  assert.equal(r.status, 200);
+  assert.equal(count(env, `SELECT COUNT(*) FROM skins WHERE id = 'qa-beta-inactive'`), 0);
+  assert.equal(count(env, `SELECT COUNT(*) FROM skin_screens WHERE skin_id = 'qa-beta-inactive'`), 0);
+  assert.equal(count(env, `SELECT COUNT(*) FROM skins WHERE id = 'qa-b'`), 1);
+});

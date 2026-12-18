@@ -89,6 +89,16 @@ export async function handleProgramsList(_request: Request, env: CloudEnv): Prom
   return json({ items });
 }
 
+async function defaultNewProgramSkin(db: D1Database): Promise<{ slug: string; kind: string } | null> {
+  const active = await first<{ slug: string; kind: string }>(
+    db,
+    `SELECT slug, kind FROM skins WHERE is_active = 1 ORDER BY is_builtin ASC, created_at DESC, name ASC LIMIT 1`,
+  );
+  if (active?.slug) return active;
+  return first<{ slug: string; kind: string }>(db, `SELECT slug, kind FROM skins ORDER BY is_builtin ASC, created_at DESC, name ASC LIMIT 1`);
+}
+
+
 export async function handleProgramCreate(request: Request, env: CloudEnv): Promise<Response> {
   let body: { name?: string; draft?: { items?: unknown; skin?: unknown } } = {};
   try {
@@ -104,6 +114,8 @@ export async function handleProgramCreate(request: Request, env: CloudEnv): Prom
       name,
       status: "draft",
       items: body.draft?.items ?? [{ id: "guide-1", type: "guide", durationSec: 10, label: "시작 카운트다운" }],
+      // 스킨을 지정하지 않으면 아래에서 기본 스킨으로 바꾼다. 검증 단계에서는 존재하지 않는 slug 를 써서
+      // HTML 스킨 단계 검증(screenId 필수)에 걸리지 않게 한다.
       skin: body.draft?.skin ?? {
         id: "neon-arcade",
         options: { pointColor: "#C8F31D", nextLeadSec: 10 },
@@ -111,6 +123,19 @@ export async function handleProgramCreate(request: Request, env: CloudEnv): Prom
     });
   } catch (error) {
     return nestError(error instanceof Error ? error.message : "프로그램 draft가 올바르지 않아요", 400);
+  }
+  // 요청한 스킨이 없으면(예전 기본값 neon-arcade / wod-chalkboard 등) 빌더 드롭다운의 첫 번째 활성 스킨으로 저장한다.
+  // 그래야 새 프로그램을 열자마자 보이는 스킨과 저장된 스킨이 같아 저장 안 된 변경으로 표시되지 않는다.
+  if (!(await findSkinByIdOrSlug(env.DB, draft.skin.id))) {
+    const fallback = await defaultNewProgramSkin(env.DB);
+    if (fallback && fallback.slug !== draft.skin.id) {
+      // 다시 검증하지 않는다: HTML 스킨 검증은 모든 단계에 screenId 를 요구하는데,
+      // 새 프로그램의 기본 단계(시작 카운트다운)에는 screenId 가 없고 빌더가 열 때 채운다.
+      const skin = { ...draft.skin, id: fallback.slug };
+      if (fallback.kind === "html" || fallback.kind === "tokens") skin.kind = fallback.kind;
+      else delete skin.kind;
+      draft = { ...draft, skin };
+    }
   }
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
@@ -286,21 +311,22 @@ export async function handleProgramVersions(_request: Request, env: CloudEnv, id
 export async function handleProgramDelete(_request: Request, env: CloudEnv, id: string): Promise<Response> {
   const current = await loadProgram(env.DB, id);
   if (!current) return nestError("프로그램을 찾을 수 없어요", 404);
-  // 지점에 설정된 프로그램(store_programs, 숨김 포함)이면 삭제 불가. 호환용 stores.program_id 도 함께 본다.
+  // 지점에 노출 중(store_programs.is_visible = 1)인 프로그램이면 삭제 불가. 호환용 stores.program_id 도 함께 본다.
+  // 노출을 해제하면 행은 is_visible = 0 으로 남으므로, 숨김 행만 남은 경우는 막지 않는다.
   const storeRow = await first<{ n: number }>(
     env.DB,
-    `SELECT (SELECT COUNT(*) FROM stores WHERE program_id = ?) + (SELECT COUNT(*) FROM store_programs WHERE program_id = ?) AS n`,
+    `SELECT (SELECT COUNT(*) FROM stores WHERE program_id = ?) + (SELECT COUNT(*) FROM store_programs WHERE program_id = ? AND is_visible = 1) AS n`,
     id,
     id,
   );
   const blocked = programDeleteBlockedMessage(Number(storeRow?.n ?? 0));
   if (blocked) {
-    // 이 프로그램이 설정된 지점 이름(숨김 포함, 호환용 stores.program_id 포함)
+    // 이 프로그램이 노출 중인 지점 이름(호환용 stores.program_id 포함)
     const storeNames = (
       await query<{ name: string }>(
         env.DB,
         `SELECT name FROM stores
-          WHERE program_id = ? OR id IN (SELECT store_id FROM store_programs WHERE program_id = ?)
+          WHERE program_id = ? OR id IN (SELECT store_id FROM store_programs WHERE program_id = ? AND is_visible = 1)
           ORDER BY name ASC`,
         id,
         id,
@@ -311,7 +337,17 @@ export async function handleProgramDelete(_request: Request, env: CloudEnv, id: 
       : blocked;
     return nestConflict({ message, stores: storeNames });
   }
-  await run(env.DB, `DELETE FROM program_versions WHERE program_id = ?`, id);
-  await run(env.DB, `DELETE FROM programs WHERE id = ?`, id);
+  // 숨김(is_visible = 0) store_programs 행과 program_versions 를 먼저 지우고 프로그램을 지운다 (한 트랜잭션).
+  // 확인 뒤 다른 지점에서 다시 노출되면 아무것도 지우지 않고 409 를 돌려준다.
+  const guard = `NOT EXISTS (SELECT 1 FROM stores WHERE program_id = ?)
+      AND NOT EXISTS (SELECT 1 FROM store_programs WHERE program_id = ? AND is_visible = 1)`;
+  const results = await env.DB.batch([
+    env.DB.prepare(`DELETE FROM store_programs WHERE program_id = ? AND is_visible = 0 AND ${guard}`).bind(id, id, id),
+    env.DB.prepare(`DELETE FROM program_versions WHERE program_id = ? AND ${guard}`).bind(id, id, id),
+    env.DB.prepare(`DELETE FROM programs WHERE id = ? AND ${guard}`).bind(id, id, id),
+  ]);
+  if (Number(results[2]?.meta?.changes ?? 0) === 0 && (await loadProgram(env.DB, id))) {
+    return nestConflict({ message: programDeleteBlockedMessage(1) ?? "지점에 설정된 프로그램은 삭제할 수 없어요" });
+  }
   return json({ ok: true });
 }

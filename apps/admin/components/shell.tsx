@@ -24,6 +24,7 @@ import {
   Palette,
   Search,
   Settings,
+  Sparkles,
   Store,
   Users,
   type LucideIcon,
@@ -57,6 +58,7 @@ function nav(counts: { offline: number; stores: number; programs: number }): Nav
     { href: "/videos", label: "운동 영상", icon: Clapperboard },
     { href: "/audio", label: "오디오", icon: Mic2 },
     { href: "/skins", label: "스킨", icon: Palette },
+    { href: "/skins/beta", label: "스킨 추가 (베타)", icon: Sparkles },
     { label: "설정" },
     { href: "/accounts", label: "계정 · 권한", icon: Users },
   ];
@@ -73,6 +75,7 @@ function railLinks(): Array<NavLink | "sep"> {
     { href: "/videos", label: "운동 영상", icon: Clapperboard },
     { href: "/audio", label: "오디오", icon: Mic2 },
     { href: "/skins", label: "스킨", icon: Palette },
+    { href: "/skins/beta", label: "스킨 추가 (베타)", icon: Sparkles },
     "sep",
     { href: "/accounts", label: "계정 · 권한", icon: Users },
   ];
@@ -95,6 +98,9 @@ function isLink(entry: NavEntry): entry is NavLink {
 
 function isOn(pathname: string, href: string) {
   if (href === "/") return pathname === "/";
+  if (href === "/skins") {
+    return pathname === "/skins" || (pathname.startsWith("/skins/") && !pathname.startsWith("/skins/beta"));
+  }
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 

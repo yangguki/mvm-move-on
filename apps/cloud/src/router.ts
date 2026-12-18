@@ -45,6 +45,12 @@ import {
   handleSkinsList,
 } from "./routes/skins";
 import {
+  handleSkinAssetDeleteBySlug,
+  handleSkinAssetServe,
+  handleSkinAssetUpload,
+} from "./routes/skin-assets";
+import { handleVideoAssetServe } from "./routes/video-assets";
+import {
   handleVideoCreate,
   handleVideoDelete,
   handleVideoGet,
@@ -94,6 +100,10 @@ const HANDLERS: Record<string, RouteHandler> = {
   "skins-detail": (_req, env, _path, params) => handleSkinDetail(_req, env, params.id!),
   "skins-update": (req, env, _path, params) => handleSkinUpdate(req, env, params.id!),
   "skins-delete": (_req, env, _path, params) => handleSkinDelete(_req, env, params.id!),
+  "skin-assets-upload": (req, env) => handleSkinAssetUpload(req, env),
+  "skin-assets-serve": (req, env, _path, params) => handleSkinAssetServe(req, env, params.slug!, params.filename!),
+  "video-assets-serve": (req, env, _path, params) => handleVideoAssetServe(req, env, params.path!),
+  "skin-assets-delete": (req, env, _path, params) => handleSkinAssetDeleteBySlug(req, env, params.slug!),
   "screens-list": (_req, env, _path, params) => handleScreensList(_req, env, params.skinId!),
   "screens-create": (req, env, _path, params) => handleScreenCreate(req, env, params.skinId!),
   "screens-detail": (_req, env, _path, params) => handleScreenGetOne(_req, env, params.skinId!, params.screenId!),

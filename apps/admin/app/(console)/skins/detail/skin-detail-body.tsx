@@ -17,6 +17,7 @@ type SkinDetail = {
   name: string;
   tone: string;
   kind: string;
+  isActive?: boolean;
   isBuiltin?: boolean;
   screenCount?: number;
   storeCount?: number;
@@ -153,6 +154,23 @@ export function SkinDetailBody({ id }: { id: string }) {
 
   const nameDirty = nameDraft.trim() !== skin.name;
 
+  async function toggleActive() {
+    if (!skin) return;
+    setSaving(true);
+    setSaveError("");
+    try {
+      const updated = await api<SkinDetail>(`/admin/v1/skins/${skin.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ isActive: !skin.isActive }),
+      });
+      setSkin((prev) => (prev ? { ...prev, isActive: updated.isActive ?? !prev.isActive } : prev));
+    } catch (caught) {
+      setSaveError(caught instanceof ApiError ? caught.message : "스킨 활성 상태를 바꾸지 못했어요");
+    } finally {
+      setSaving(false);
+    }
+  }
+
   return (
     <div style={{ display: "grid", gap: 24 }}>
       <article className="card">
@@ -188,6 +206,20 @@ export function SkinDetailBody({ id }: { id: string }) {
                 <Trash2 className="i" aria-hidden />
                 스킨 삭제
               </button>
+              <button
+                type="button"
+                className="btn"
+                disabled={saving}
+                data-testid="skin-toggle-active"
+                onClick={() => void toggleActive()}
+              >
+                {skin.isActive === false ? "활성화" : "비활성화"}
+              </button>
+              {skin.isActive === false ? (
+                <span className="subtle" data-testid="skin-inactive-note">
+                  비활성 스킨이에요. 활성화해야 프로그램 빌더의 스킨 목록에 나와요.
+                </span>
+              ) : null}
             </div>
           </form>
         </div>

@@ -4,7 +4,7 @@ import { useState } from "react";
 import { X } from "lucide-react";
 import { ApiError, api } from "@/lib/api";
 
-export type SkinDeleteBlockReason = "in_use" | "last_builtin";
+export type SkinDeleteBlockReason = "in_use" | "last_builtin" | "no_fallback";
 
 export type SkinDeleteTarget = {
   id: string;
@@ -25,7 +25,7 @@ type ConflictBody = {
 export const SKIN_DELETE_LAST_BUILTIN_MESSAGE =
   "마지막으로 남은 기본 제공 스킨은 삭제할 수 없어요. 새 TV를 승인할 때 기본 스킨으로 쓰여요.";
 
-/** 스킨 목록 카드와 스킨 상세가 함께 쓰는 삭제 확인 창. 차단 규칙(사용 중, 마지막 기본 제공 스킨)은 서버와 같다. */
+/** 스킨 목록 카드와 스킨 상세가 함께 쓰는 삭제 확인 창. 차단 규칙(프로그램에서 사용 중, 마지막 기본 제공 스킨)은 서버와 같다. TV(devices.skin_id) 연결은 삭제를 막지 않고, 삭제할 때 서버가 다른 스킨으로 옮긴다. */
 export function SkinDeleteDialog({
   skin,
   onClose,
@@ -54,8 +54,8 @@ export function SkinDeleteDialog({
     } catch (caught) {
       if (caught instanceof ApiError && caught.status === 409) {
         const body = caught.data as ConflictBody | undefined;
-        if (body?.reason === "last_builtin") {
-          setServerBlock("last_builtin");
+        if (body?.reason === "last_builtin" || body?.reason === "no_fallback") {
+          setServerBlock(body.reason);
         } else {
           setServerBlock("in_use");
           setServerDetail({ programs: body?.programs ?? [], deviceCount: body?.deviceCount ?? 0 });
@@ -90,13 +90,22 @@ export function SkinDeleteDialog({
             <p data-testid="skin-delete-blocked">{SKIN_DELETE_LAST_BUILTIN_MESSAGE}</p>
           ) : blocked === "in_use" ? (
             <div data-testid="skin-delete-blocked">
-              <p>'{skin.name}' 스킨은 사용 중이라 삭제할 수 없어요. 프로그램과 TV에서 다른 스킨으로 바꾼 뒤 다시 시도해 주세요.</p>
+              <p>'{skin.name}' 스킨은 프로그램에서 사용 중이라 삭제할 수 없어요. 프로그램에서 다른 스킨으로 바꾼 뒤 다시 시도해 주세요.</p>
               {programs.length > 0 ? <p style={{ marginTop: 8 }}>프로그램: {programs.join(", ")}</p> : null}
-              {deviceCount > 0 ? <p style={{ marginTop: 8 }}>TV {deviceCount}대</p> : null}
             </div>
+          ) : blocked === "no_fallback" ? (
+            <p data-testid="skin-delete-blocked">TV가 이 스킨을 쓰고 있는데 옮길 다른 스킨이 없어 삭제할 수 없어요.</p>
           ) : (
             <p>
               '{skin.name}' 스킨을 삭제하면 이 스킨의 화면{screenCount > 0 ? ` ${screenCount}개` : ""}까지 전부 지워져요. 삭제한 뒤에는 되돌릴 수 없어요.
+              {deviceCount > 0 ? (
+                <>
+                  {" "}
+                  <span data-testid="skin-delete-device-note">
+                    이 스킨으로 연결된 TV {deviceCount}대는 다른 기본 스킨으로 자동으로 옮겨져요.
+                  </span>
+                </>
+              ) : null}
             </p>
           )}
           {error ? (

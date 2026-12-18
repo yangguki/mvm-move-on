@@ -246,14 +246,17 @@ test("store delete: blocked while a program is exposed; hidden-only rows do not 
   assert.deepEqual(spRows(env, "s2"), []);
 });
 
-test("program delete blocked when referenced by store_programs (hidden included) and cascades otherwise", async () => {
+test("program delete blocked while exposed in store_programs; hidden-only rows are cleaned up and deleted", async () => {
   const { handleProgramDelete } = await import("../src/routes/programs.ts");
   const env = await createEnv();
   const del = async (id) => (await handleProgramDelete(await req("DELETE", `/api/admin/v1/programs/${id}`), env, id)).status;
   assert.equal(await del("p-b"), 409); // s1 에 노출
   await put(env, "s1", { items: [{ programId: "p-b", isVisible: false, sortOrder: 0 }] });
   assert.equal(storeProgramId(env, "s1"), null);
-  assert.equal(await del("p-b"), 409); // 숨김 행만 있어도 막힘
+  assert.equal(rows(env, `SELECT COUNT(*) AS n FROM store_programs WHERE program_id = 'p-b' AND is_visible = 0`)[0].n, 1);
+  assert.equal(await del("p-b"), 200); // 숨김 행만 남으면 삭제 가능
+  assert.equal(rows(env, `SELECT COUNT(*) AS n FROM store_programs WHERE program_id = 'p-b'`)[0].n, 0);
+  assert.equal(rows(env, `SELECT COUNT(*) AS n FROM programs WHERE id = 'p-b'`)[0].n, 0);
   assert.equal(await del("p-a"), 200);
   // 게시해도 자동 노출 없음
   assert.equal(rows(env, `SELECT COUNT(*) AS n FROM store_programs WHERE program_id = 'p-c'`)[0].n, 0);
@@ -289,4 +292,55 @@ test("program delete 409 lists store names", async () => {
   const body = await res.json();
   assert.deepEqual(body.stores, ["지점1"]);
   assert.match(body.message, /지점: 지점1/);
+});
+
+test("program delete: active store link -> 409 naming the active store", async () => {
+  const { handleProgramDelete } = await import("../src/routes/programs.ts");
+  const env = await createEnv();
+  const res = await handleProgramDelete(await req("DELETE", "/api/admin/v1/programs/p-b"), env, "p-b");
+  assert.equal(res.status, 409);
+  assert.deepEqual((await res.json()).stores, ["지점1"]);
+  assert.equal(rows(env, `SELECT COUNT(*) AS n FROM programs WHERE id = 'p-b'`)[0].n, 1);
+});
+
+test("program delete: mix of active + disabled store links -> 409 naming only the active store", async () => {
+  const { handleProgramDelete } = await import("../src/routes/programs.ts");
+  const env = await createEnv();
+  // s2 에는 숨김으로만 연결
+  await put(env, "s2", { items: [{ programId: "p-b", isVisible: false, sortOrder: 0 }] });
+  const res = await handleProgramDelete(await req("DELETE", "/api/admin/v1/programs/p-b"), env, "p-b");
+  assert.equal(res.status, 409);
+  const body = await res.json();
+  assert.deepEqual(body.stores, ["지점1"]);
+  assert.doesNotMatch(body.message, /지점2/);
+  assert.equal(rows(env, `SELECT COUNT(*) AS n FROM store_programs WHERE program_id = 'p-b'`)[0].n, 2);
+  assert.equal(rows(env, `SELECT COUNT(*) AS n FROM programs WHERE id = 'p-b'`)[0].n, 1);
+});
+
+test("program delete: disabled-only store links -> cleans up rows and deletes program (200)", async () => {
+  const { handleProgramDelete } = await import("../src/routes/programs.ts");
+  const env = await createEnv();
+  await put(env, "s1", { items: [{ programId: "p-b", isVisible: false, sortOrder: 0 }] });
+  await put(env, "s2", { items: [{ programId: "p-b", isVisible: false, sortOrder: 0 }] });
+  env.db.run(
+    `INSERT INTO program_versions (id, program_id, version, snapshot, published_at) VALUES ('pv-qa-b', 'p-b', 1, '{}', '2026-01-01')`,
+  );
+  const res = await handleProgramDelete(await req("DELETE", "/api/admin/v1/programs/p-b"), env, "p-b");
+  assert.equal(res.status, 200);
+  assert.equal(rows(env, `SELECT COUNT(*) AS n FROM store_programs WHERE program_id = 'p-b'`)[0].n, 0);
+  assert.equal(rows(env, `SELECT COUNT(*) AS n FROM program_versions WHERE program_id = 'p-b'`)[0].n, 0);
+  assert.equal(rows(env, `SELECT COUNT(*) AS n FROM programs WHERE id = 'p-b'`)[0].n, 0);
+  // 다른 프로그램의 행은 그대로
+  assert.equal(rows(env, `SELECT COUNT(*) AS n FROM programs WHERE id IN ('p-a', 'p-c')`)[0].n, 2);
+});
+
+test("program delete: legacy stores.program_id pointing at the program still blocks", async () => {
+  const { handleProgramDelete } = await import("../src/routes/programs.ts");
+  const env = await createEnv();
+  // s1 은 예전 방식 stores.program_id = p-b 가 남아 있음. store_programs 행을 모두 지워도 막혀야 한다.
+  env.db.run(`DELETE FROM store_programs WHERE program_id = 'p-b'`);
+  env.db.run(`UPDATE stores SET program_id = 'p-b' WHERE id = 's2'`);
+  const res = await handleProgramDelete(await req("DELETE", "/api/admin/v1/programs/p-b"), env, "p-b");
+  assert.equal(res.status, 409);
+  assert.deepEqual((await res.json()).stores, ["지점1", "지점2"]);
 });

@@ -1,3 +1,4 @@
+import { rewritePlayerPayloadForLocalHost } from "./video-assets";
 import { presentPlayerProgramSnapshot, type PublishedSnapshot } from "@mvn/shared";
 import { signDeviceToken } from "../auth/device-token";
 import { first, parseJsonColumn, run } from "../db";
@@ -82,10 +83,10 @@ export async function handlePlayerProgramDetail(request: Request, env: CloudEnv,
   );
   if (!version) return nestError("발행 스냅샷을 찾을 수 없어요", 404);
   const snapshot = parseJsonColumn<PublishedSnapshot>(version.snapshot, {} as PublishedSnapshot);
-  return json(
-    presentPlayerProgramSnapshot(snapshot, {
-      publishedVersion: version.version,
-      publishedAt: version.published_at,
-    }),
-  );
+  const presented = presentPlayerProgramSnapshot(snapshot, {
+    publishedVersion: version.version,
+    publishedAt: version.published_at,
+  });
+  // 로컬 호스트에서만 공개 R2 영상 주소를 로컬 서빙 경로로 바꿔 내려준다 (저장된 스냅샷은 바꾸지 않음).
+  return json(rewritePlayerPayloadForLocalHost(presented, env.R2_PUBLIC_BASE_URL, request));
 }

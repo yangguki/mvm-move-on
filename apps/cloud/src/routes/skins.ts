@@ -37,7 +37,7 @@ export async function handleSkinsList(_request: Request, env: CloudEnv): Promise
       is_builtin: number;
       created_at: string;
     }
-  >(db, `SELECT * FROM skins ORDER BY is_builtin DESC, name ASC`);
+  >(db, `SELECT * FROM skins ORDER BY is_builtin ASC, created_at DESC, name ASC`);
   const screens = await query<ScreenRow>(
     db,
     `SELECT * FROM skin_screens ORDER BY skin_id ASC, sort_order ASC`,

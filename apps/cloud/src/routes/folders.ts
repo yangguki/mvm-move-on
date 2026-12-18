@@ -1,3 +1,4 @@
+import { rewriteVideoForLocalHost } from "./video-assets";
 /** 운동 영상 폴더 (D1 `folders`) — 드라이브형 목록, 새 폴더, 빈 폴더 삭제. */
 import {
   VIDEO_FOLDER_DEPTH_LIMIT_MESSAGE,
@@ -101,7 +102,7 @@ export async function handleVideoBrowse(request: Request, env: CloudEnv): Promis
     folders: folderRows.map((r) =>
       presentFolder(r, { videoCount: Number(r.video_count) || 0, folderCount: Number(r.folder_count) || 0 }),
     ),
-    videos: videoRows.map(presentVideo),
+    videos: videoRows.map((row) => rewriteVideoForLocalHost(presentVideo(row), env.R2_PUBLIC_BASE_URL, request)),
     maxDepth: VIDEO_FOLDER_MAX_DEPTH,
     canCreateFolder: canCreateVideoFolderAt(depth),
     uploadPrefix: uploadPrefixForFolder(folder),

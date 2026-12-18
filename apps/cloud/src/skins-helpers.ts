@@ -133,7 +133,8 @@ export function previewFromScreen(row: ScreenRow) {
 }
 /**
  * 스킨 삭제 차단 규칙 (서버·UI 공통 의미).
- * - 프로그램(초안·현재 게시본)이나 TV 가 쓰는 스킨은 삭제할 수 없다.
+ * - 프로그램(초안·현재 게시본)이 쓰는 스킨은 삭제할 수 없다.
+ * - 예전 TV(devices.skin_id) 연결은 삭제를 막지 않는다. 삭제할 때 그 TV 들을 다른 스킨으로 옮긴다.
  * - 기본 제공(builtin) 스킨은 삭제할 수 있지만, 마지막으로 남은 builtin 하나는 남긴다
  *   (새 TV 승인 시 첫 번째 builtin 을 기본 스킨으로 쓰기 때문).
  */
@@ -147,11 +148,32 @@ export function skinDeleteBlockReason(input: {
   isBuiltin: boolean;
   builtinCount: number;
   programCount: number;
-  deviceCount: number;
+  /** 예전 호환용. TV(devices.skin_id) 수는 더 이상 삭제를 막지 않는다. */
+  deviceCount?: number;
 }): SkinDeleteBlockReason | null {
-  if (input.programCount > 0 || input.deviceCount > 0) return "in_use";
+  if (input.programCount > 0) return "in_use";
   if (input.isBuiltin && input.builtinCount <= 1) return "last_builtin";
   return null;
+}
+
+/**
+ * devices.skin_id 는 NOT NULL + FK(ON DELETE RESTRICT) 라서, 지울 스킨을 가리키는 TV 는
+ * 먼저 다른 스킨으로 옮겨야 한다. 대체 스킨 우선순위:
+ * 활성 builtin → builtin → 활성 스킨 → 나머지, 같은 순위면 먼저 만들어진 것.
+ */
+export async function findFallbackSkinForDevices(db: D1Database, deletedSkinId: string): Promise<string | null> {
+  const row = await first<{ id: string }>(
+    db,
+    `SELECT id FROM skins WHERE id <> ?
+     ORDER BY CASE WHEN is_builtin = 1 AND is_active = 1 THEN 0
+                   WHEN is_builtin = 1 THEN 1
+                   WHEN is_active = 1 THEN 2
+                   ELSE 3 END,
+              created_at ASC, name ASC
+     LIMIT 1`,
+    deletedSkinId,
+  );
+  return row?.id ?? null;
 }
 
 export async function handleSkinDeleteWithDb(_request: Request, env: CloudEnv, id: string): Promise<Response> {
@@ -164,7 +186,6 @@ export async function handleSkinDeleteWithDb(_request: Request, env: CloudEnv, i
     isBuiltin: !!current.is_builtin,
     builtinCount,
     programCount: usedIn.length,
-    deviceCount: devices,
   });
   if (blocked === "in_use") {
     return nestConflict({
@@ -177,29 +198,55 @@ export async function handleSkinDeleteWithDb(_request: Request, env: CloudEnv, i
   if (blocked === "last_builtin") {
     return nestConflict({ message: SKIN_DELETE_LAST_BUILTIN_MESSAGE, reason: blocked });
   }
+  const fallbackSkinId = devices > 0 ? await findFallbackSkinForDevices(env.DB, current.id) : null;
+  if (devices > 0 && !fallbackSkinId) {
+    return nestConflict({
+      message: "TV가 이 스킨을 쓰고 있는데 옮길 다른 스킨이 없어 삭제할 수 없어요.",
+      reason: "no_fallback",
+      programs: usedIn,
+      deviceCount: devices,
+    });
+  }
   // 화면(skin_screens)은 FK ON DELETE CASCADE 지만, FK 가 꺼진 환경에서도 고아가 남지 않게
-  // 같은 batch(트랜잭션)에서 화면을 먼저 지운다. 두 문장 모두 같은 조건으로 막혀 있으면 아무것도 지우지 않는다.
-  const guard = `NOT EXISTS (SELECT 1 FROM devices WHERE devices.skin_id = skins.id)
-      AND (skins.is_builtin = 0 OR (SELECT COUNT(*) FROM skins AS b WHERE b.is_builtin = 1) > 1)`;
-  const results = await env.DB.batch([
+  // 같은 batch(트랜잭션)에서 화면을 먼저 지운다. 모든 문장은 같은 조건으로 막혀 있으면 아무것도 바꾸지 않는다.
+  const guard = `(skins.is_builtin = 0 OR (SELECT COUNT(*) FROM skins AS b WHERE b.is_builtin = 1) > 1)`;
+  const statements = [];
+  let reassignedDevices = 0;
+  if (fallbackSkinId) {
+    // devices.skin_id FK 때문에 스킨을 지우기 전에 TV 를 대체 스킨으로 옮긴다 (DB 마이그레이션 없음).
+    statements.push(
+      env.DB.prepare(
+        `UPDATE devices SET skin_id = ?, updated_at = ?
+         WHERE skin_id = ?
+           AND EXISTS (SELECT 1 FROM skins WHERE skins.id = ?)
+           AND EXISTS (SELECT 1 FROM skins WHERE skins.id = ? AND ${guard})`,
+      ).bind(fallbackSkinId, new Date().toISOString(), current.id, fallbackSkinId, current.id),
+    );
+  }
+  const screensIndex = statements.length;
+  statements.push(
     env.DB.prepare(
       `DELETE FROM skin_screens WHERE skin_id IN (SELECT skins.id FROM skins WHERE skins.id = ? AND ${guard})`,
     ).bind(current.id),
-    env.DB.prepare(`DELETE FROM skins WHERE skins.id = ? AND ${guard}`).bind(current.id),
-  ]);
-  const deleted = Number(results[1]?.meta?.changes ?? 0);
+  );
+  statements.push(env.DB.prepare(`DELETE FROM skins WHERE skins.id = ? AND ${guard}`).bind(current.id));
+  const results = await env.DB.batch(statements);
+  if (fallbackSkinId) reassignedDevices = Number(results[0]?.meta?.changes ?? 0);
+  const deleted = Number(results[screensIndex + 1]?.meta?.changes ?? 0);
   if (deleted === 0) {
     const still = await findSkinByIdOrSlug(env.DB, current.id);
     if (still) {
-      const devicesNow = await deviceCount(env.DB, still.id);
-      if (devicesNow > 0) {
-        return nestConflict({ message: SKIN_DELETE_IN_USE_MESSAGE, reason: "in_use", programs: usedIn, deviceCount: devicesNow });
-      }
       return nestConflict({ message: SKIN_DELETE_LAST_BUILTIN_MESSAGE, reason: "last_builtin" });
     }
   }
   const leftoverScreens = await screenCount(env.DB, current.id);
-  return json({ ok: true, deletedScreens: Number(results[0]?.meta?.changes ?? 0), leftoverScreens });
+  return json({
+    ok: true,
+    deletedScreens: Number(results[screensIndex]?.meta?.changes ?? 0),
+    leftoverScreens,
+    reassignedDevices,
+    fallbackSkinId: reassignedDevices > 0 ? fallbackSkinId : null,
+  });
 }
 
 export async function countBuiltinSkins(db: D1Database): Promise<number> {

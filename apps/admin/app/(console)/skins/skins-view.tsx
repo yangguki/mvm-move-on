@@ -51,6 +51,19 @@ export function SkinsView() {
     void load();
   }, [load]);
 
+  async function toggleActive(skin: SkinItem) {
+    setError("");
+    try {
+      await api(`/admin/v1/skins/${skin.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ isActive: !skin.isActive }),
+      });
+      await load();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "스킨 활성 상태를 바꾸지 못했어요");
+    }
+  }
+
   const [menuOpen, setMenuOpen] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<SkinItem | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -134,6 +147,17 @@ export function SkinsView() {
               data-testid="skin-card-menu"
               style={{ position: "absolute", right: 10, top: 46, zIndex: 50 }}
             >
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="skin-card-menu-toggle-active"
+                onClick={() => {
+                  setMenuOpen(null);
+                  void toggleActive(skin);
+                }}
+              >
+                {skin.isActive ? "비활성화" : "활성화"}
+              </button>
               <button
                 type="button"
                 role="menuitem"

@@ -2,6 +2,12 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  remapStepsForSkinSwitch,
+  resolveBuilderDefaultSkinSlug,
+  shouldRemapAfterSkinSwitch,
+  type SkinSwitchScreen,
+} from "./builder-skin-switch";
+import {
   ArrowLeft,
   Cast,
   CheckCheck,
@@ -519,6 +525,8 @@ export function BuilderScreen({
   const [voicePacks, setVoicePacks] = useState<VoicePackItem[]>([]);
   const [skins, setSkins] = useState<SkinItem[]>([]);
   const [skinScreens, setSkinScreens] = useState<SkinScreenListItem[]>([]);
+  /** skinScreens 를 어느 스킨에서 불러왔는지 (로딩 중에는 이전 스킨 id 가 남아 있음) */
+  const [loadedSkinId, setLoadedSkinId] = useState<string | null>(null);
   const [selectedSkinSlug, setSelectedSkinSlug] = useState("neon-arcade");
   const [steps, setSteps] = useState<Step[]>([]);
   const [selected, setSelected] = useState(0);
@@ -559,12 +567,23 @@ export function BuilderScreen({
   const stepsRef = useRef<Step[]>([]);
   const videosRef = useRef(videos);
   const nameDefaultUntouched = useRef(false);
+  /** 마지막으로 화면에 올라온 스킨 id (스킨 전환 감지용) */
+  const shownSkinIdRef = useRef<string | null>(null);
+  /** 마지막으로 로드가 끝난 HTML 스킨 화면 목록 (스킨 전환 시 이전 화면 정보로 사용) */
+  const lastLoadedScreensRef = useRef<{ skinId: string; screens: SkinSwitchScreen[] } | null>(null);
+  /** 사용자가 다른 스킨으로 바꾼 뒤, 새 스킨 화면 로드를 기다리는 전환 정보 */
+  const pendingSkinSwitchRef = useRef<{ fromSkinId: string; prevScreens: SkinSwitchScreen[] } | null>(null);
+  /** 불러온 프로그램에 저장돼 있던 스킨 slug (기본 스킨 결정용) */
+  const savedSkinSlugRef = useRef<string | null>(null);
+  /** 프로그램마다 한 번만 기본 스킨을 정한다 (이후 사용자가 고른 스킨은 건드리지 않음) */
+  const defaultSkinResolvedForRef = useRef<string | null>(null);
 
   function remember(program: Program) {
     setProgramId(program.id);
     setName(program.name);
     nameDefaultUntouched.current = program.name === "새 프로그램";
     setSkinOptions(program.skin.options);
+    savedSkinSlugRef.current = program.skin.id ?? "";
     setSelectedSkinSlug(program.skin.id || "neon-arcade");
     setPublished(program.publishedVersion);
     setStatus(program.status);
@@ -612,23 +631,95 @@ export function BuilderScreen({
   const selectedSkin = useMemo(() => skins.find((s) => s.slug === selectedSkinSlug), [skins, selectedSkinSlug]);
   const isHtmlSkin = selectedSkin?.kind === "html";
 
+  // 저장된 스킨이 비었거나 스킨 목록에 없으면 드롭다운의 첫 번째(활성) 스킨을 기본으로 쓴다.
+  // 저장된 스킨을 대신하는 표시일 뿐이라 저장 안 된 변경(dirty)으로 보지 않는다.
+  useEffect(() => {
+    if (loading || !programId || !skins.length) return;
+    if (defaultSkinResolvedForRef.current === programId) return;
+    defaultSkinResolvedForRef.current = programId;
+    const saved = savedSkinSlugRef.current ?? "";
+    const resolved = resolveBuilderDefaultSkinSlug(saved, skins);
+    if (!resolved || resolved === saved) return;
+    setSelectedSkinSlug(resolved);
+    // 기준 스냅샷의 스킨만 저장된 값 → 기본 스킨으로 바꿔, 단계 자동 배정 등은 그대로 변경으로 잡히게 한다.
+    try {
+      const base = JSON.parse(snapshot.current) as { skin?: { id?: string } };
+      if (base?.skin && (base.skin.id ?? "") === saved) {
+        base.skin.id = resolved;
+        snapshot.current = JSON.stringify(base);
+      }
+    } catch {
+      /* 기준 스냅샷이 없으면 그대로 둔다 */
+    }
+  }, [loading, programId, skins]);
+
   useEffect(() => {
     if (!selectedSkin || selectedSkin.kind !== "html") {
       setSkinScreens([]);
       return;
     }
     let cancelled = false;
-    void api<{ items: SkinScreenListItem[] }>(`/admin/v1/skins/${selectedSkin.id}/screens`)
+    const skinId = selectedSkin.id;
+    void api<{ items: SkinScreenListItem[] }>(`/admin/v1/skins/${skinId}/screens`)
       .then((data) => {
-        if (!cancelled) setSkinScreens(data.items);
+        if (cancelled) return;
+        setSkinScreens(data.items);
+        setLoadedSkinId(skinId);
       })
       .catch(() => {
-        if (!cancelled) setSkinScreens([]);
+        if (cancelled) return;
+        setSkinScreens([]);
+        setLoadedSkinId(skinId);
       });
     return () => {
       cancelled = true;
     };
   }, [selectedSkin]);
+
+  // 로드가 끝난 HTML 스킨 화면 목록을 기억 (스킨을 바꾸면 이전 스킨의 화면 정보로 씀)
+  useEffect(() => {
+    if (loadedSkinId && skinScreens.length) lastLoadedScreensRef.current = { skinId: loadedSkinId, screens: skinScreens };
+  }, [loadedSkinId, skinScreens]);
+
+  // 스킨 전환 감지: 처음 프로그램을 열 때(첫 스킨)는 전환이 아니므로 기록하지 않는다.
+  useEffect(() => {
+    const currentId = selectedSkin?.id ?? null;
+    if (!currentId) return;
+    const shown = shownSkinIdRef.current;
+    if (shown === currentId) return;
+    shownSkinIdRef.current = currentId;
+    if (shown == null) return;
+    const last = lastLoadedScreensRef.current;
+    pendingSkinSwitchRef.current = {
+      fromSkinId: shown,
+      prevScreens: last && last.skinId === shown ? last.screens : (pendingSkinSwitchRef.current?.prevScreens ?? []),
+    };
+  }, [selectedSkin]);
+
+  // HTML 스킨 → 다른 HTML 스킨 전환: 새 스킨 화면이 로드된 뒤, 이전 스킨 화면을 가리키는 단계의 screenId 만 다시 연결
+  useEffect(() => {
+    const pending = pendingSkinSwitchRef.current;
+    if (
+      !shouldRemapAfterSkinSwitch({
+        pendingFromSkinId: pending?.fromSkinId ?? null,
+        selectedSkinId: selectedSkin?.id,
+        selectedIsHtml: !!isHtmlSkin,
+        loadedSkinId,
+        loadedScreenCount: skinScreens.length,
+      })
+    ) {
+      return;
+    }
+    pendingSkinSwitchRef.current = null;
+    const prevScreens = pending?.prevScreens ?? [];
+    setSteps((current) =>
+      remapStepsForSkinSwitch(current, {
+        prevScreens,
+        newScreens: skinScreens,
+        slotCountOf: (screen) => screenVideoSlots(screen as SkinScreenListItem).length,
+      }),
+    );
+  }, [selectedSkin, isHtmlSkin, loadedSkinId, skinScreens]);
 
   // HTML 스킨: screenId가 비었을 때만 기본 화면으로 채움 (삭제된 화면 id는 유지)
   useEffect(() => {
@@ -662,8 +753,15 @@ export function BuilderScreen({
           repeatCount: timing.repeatCount,
         };
       });
-      return changed ? next : current;
+      if (!changed) return current;
+      // 불러온 직후 빈 screenId 를 채우는 것은 사용자 변경이 아니므로, 저장 안 된 변경이 아니었으면 기준으로 삼는다.
+      const wasDirty =
+        snapshot.current !== "" &&
+        draftSnapshotKey(name, selectedSkinSlug, skinOptions, current) !== snapshot.current;
+      if (!wasDirty) snapshot.current = draftSnapshotKey(name, selectedSkinSlug, skinOptions, next);
+      return next;
     });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isHtmlSkin, skinScreens, videos]);
 
   // HTML 스킨: 영상 슬롯 없는 화면에 남은 videoId 제거 (로드·화면 메타 동기화)
@@ -2104,6 +2202,7 @@ export function BuilderScreen({
               <Tv className="i i-sm" aria-hidden />
               TV 미리보기 · 1920×1080
             </span>
+            {!isHtmlSkin && !skinFrameOk ? (
             <div className="seg-dark" style={{ marginLeft: "auto" }}>
               {(
                 [
@@ -2129,11 +2228,20 @@ export function BuilderScreen({
                 </span>
               ))}
             </div>
+            ) : null}
             <select
               className="sel-dark"
               value={selectedSkinSlug}
               onChange={(e) => setSelectedSkinSlug(e.target.value)}
-              style={{ background: "var(--gray-800)", border: "1px solid var(--gray-600)", borderRadius: 6, padding: "4px 8px", color: "#fff", fontSize: 13 }}
+              style={{
+                marginLeft: !isHtmlSkin && !skinFrameOk ? undefined : "auto",
+                background: "var(--gray-800)",
+                border: "1px solid var(--gray-600)",
+                borderRadius: 6,
+                padding: "4px 8px",
+                color: "#fff",
+                fontSize: 13,
+              }}
             >
               {skins
                 .filter((s) => s.isActive || s.slug === selectedSkinSlug)

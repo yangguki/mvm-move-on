@@ -1,3 +1,4 @@
+import { rewriteVideoForLocalHost } from "./video-assets";
 import { validateVideoInput } from "@mvn/shared/validate";
 import { validateVideoName } from "@mvn/shared/video-name";
 import { first, query, run } from "../db";
@@ -11,15 +12,15 @@ import { type VideoDbRow, presentVideo } from "./video-db";
 export type { VideoDbRow } from "./video-db";
 export { presentVideo } from "./video-db";
 
-export async function handleVideosList(_request: Request, env: CloudEnv): Promise<Response> {
+export async function handleVideosList(request: Request, env: CloudEnv): Promise<Response> {
   const rows = await query<VideoDbRow>(env.DB, `SELECT * FROM videos ORDER BY created_at DESC`);
-  return json({ items: rows.map(presentVideo) });
+  return json({ items: rows.map((row) => rewriteVideoForLocalHost(presentVideo(row), env.R2_PUBLIC_BASE_URL, request)) });
 }
 
-export async function handleVideoGet(_request: Request, env: CloudEnv, id: string): Promise<Response> {
+export async function handleVideoGet(request: Request, env: CloudEnv, id: string): Promise<Response> {
   const row = await first<VideoDbRow>(env.DB, `SELECT * FROM videos WHERE id = ? LIMIT 1`, id);
   if (!row) return nestError("영상을 찾을 수 없어요", 404);
-  return json(presentVideo(row));
+  return json(rewriteVideoForLocalHost(presentVideo(row), env.R2_PUBLIC_BASE_URL, request));
 }
 
 export async function handleVideoCreate(request: Request, env: CloudEnv): Promise<Response> {
@@ -59,7 +60,7 @@ export async function handleVideoCreate(request: Request, env: CloudEnv): Promis
     now,
   );
   const row = await first<VideoDbRow>(env.DB, `SELECT * FROM videos WHERE id = ?`, id);
-  return json(presentVideo(row!), 201);
+  return json(rewriteVideoForLocalHost(presentVideo(row!), env.R2_PUBLIC_BASE_URL, request), 201);
 }
 
 export { handleVideoUpload } from "./video-r2";
@@ -110,7 +111,7 @@ export async function handleVideoUpdate(request: Request, env: CloudEnv, id: str
     id,
   );
   const row = await first<VideoDbRow>(env.DB, `SELECT * FROM videos WHERE id = ?`, id);
-  return json(presentVideo(row!));
+  return json(rewriteVideoForLocalHost(presentVideo(row!), env.R2_PUBLIC_BASE_URL, request));
 }
 
 export async function handleVideoDelete(_request: Request, env: CloudEnv, id: string): Promise<Response> {
