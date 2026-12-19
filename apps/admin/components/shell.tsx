@@ -20,6 +20,8 @@ import {
   ListVideo,
   Menu,
   Mic2,
+  PanelLeftClose,
+  PanelLeftOpen,
   Monitor,
   Palette,
   Search,
@@ -65,22 +67,8 @@ function nav(counts: { offline: number; stores: number; programs: number }): Nav
   return entries.filter((entry) => !("href" in entry) || (!isNavHiddenInCloud(entry.href) && !isAudioNavHidden(entry.href)));
 }
 
-function railLinks(): Array<NavLink | "sep"> {
-  const items: Array<NavLink | "sep"> = [
-    { href: "/", label: "대시보드", icon: LayoutGrid },
-    { href: "/devices", label: "TV · 기기", icon: Monitor },
-    { href: "/stores", label: "지점", icon: Store },
-    "sep",
-    { href: "/programs", label: "프로그램", icon: ListVideo },
-    { href: "/videos", label: "운동 영상", icon: Clapperboard },
-    { href: "/audio", label: "오디오", icon: Mic2 },
-    { href: "/skins", label: "스킨", icon: Palette },
-    { href: "/skins/beta", label: "스킨 추가 (베타)", icon: Sparkles },
-    "sep",
-    { href: "/accounts", label: "계정 · 권한", icon: Users },
-  ];
-  return items.filter((entry) => entry === "sep" || (!isNavHiddenInCloud(entry.href) && !isAudioNavHidden(entry.href)));
-}
+/** 사이드바 접힘 상태 저장 키 ("1" = 접힘, "0" = 펼침). 사용자가 토글 버튼을 누를 때만 바뀝니다. */
+const SIDEBAR_COLLAPSED_KEY = "mvn:sidebar-collapsed";
 
 function tabs(offline: number): Array<NavLink & { badge?: string }> {
   return [
@@ -116,6 +104,30 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const current = NAV.find((entry) => isLink(entry) && isOn(pathname, entry.href));
   const currentLabel = current && isLink(current) ? current.label : "관리자";
   const skinCrumb = pathname === "/skins";
+  // 첫 렌더는 항상 펼침(false) — 서버/정적 HTML 과 일치시켜 hydration 경고를 막고, 마운트 후 localStorage 값을 읽습니다.
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarReady, setSidebarReady] = useState(false);
+
+  useEffect(() => {
+    try {
+      if (window.localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "1") setSidebarCollapsed(true);
+    } catch {
+      /* ignore */
+    }
+    setSidebarReady(true);
+  }, []);
+
+  function toggleSidebar() {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(SIDEBAR_COLLAPSED_KEY, next ? "1" : "0");
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  }
 
   useEffect(() => {
     if (!isAuthenticated()) {
@@ -156,38 +168,23 @@ export function Shell({ children }: { children: React.ReactNode }) {
 
   if (!ready || isPathHiddenInCloud(pathname)) return null;
 
-  if (pathname === "/programs" || pathname.startsWith("/programs/")) {
-    return (
-      <div className="app rail">
-        <nav className="rail-nav" aria-label="주요 메뉴">
-          <Link href="/" className="rail-logo" aria-label="MOVE ON 홈">
-            <Logo variant="icon" height={32} radius={8} />
-          </Link>
-          {railLinks().map((entry, index) => {
-            if (entry === "sep") return <span key={`sep-${index}`} className="sep" />;
-            const Icon = entry.icon;
-            const on = isOn(pathname, entry.href);
-            return (
-              <Link key={entry.href} href={entry.href} className={on ? "on" : undefined} aria-label={entry.label} aria-current={on ? "page" : undefined}>
-                <Icon className="i i-lg" aria-hidden />
-              </Link>
-            );
-          })}
-          <div className="avatar" title={name}>
-            {name.slice(0, 1)}
-          </div>
-        </nav>
-        <div className="main">{children}</div>
-      </div>
-    );
-  }
-
   return (
-    <div className="app">
+    <div className={`${sidebarCollapsed ? "app side-collapsed" : "app"}${sidebarReady ? " side-ready" : ""}`}>
       <aside className="side">
         <div className="side-brand">
           <Logo variant="icon" />
           <Logo variant="wordmark" height={15} />
+          <button
+            type="button"
+            className="icon-btn side-toggle"
+            data-testid="sidebar-toggle-btn"
+            aria-label={sidebarCollapsed ? "사이드바 펼치기" : "사이드바 접기"}
+            aria-expanded={!sidebarCollapsed}
+            title={sidebarCollapsed ? "사이드바 펼치기" : "사이드바 접기"}
+            onClick={toggleSidebar}
+          >
+            {sidebarCollapsed ? <PanelLeftOpen className="i" aria-hidden /> : <PanelLeftClose className="i" aria-hidden />}
+          </button>
         </div>
         <div className="store-switch">
           <div className="mark">HQ</div>
@@ -208,15 +205,22 @@ export function Shell({ children }: { children: React.ReactNode }) {
           const Icon = entry.icon;
           const on = isOn(pathname, entry.href);
           return (
-            <Link key={entry.href} href={entry.href} className={on ? "nav-item on" : "nav-item"} aria-current={on ? "page" : undefined}>
+            <Link
+              key={entry.href}
+              href={entry.href}
+              className={on ? "nav-item on" : "nav-item"}
+              aria-current={on ? "page" : undefined}
+              title={sidebarCollapsed ? entry.label : undefined}
+              aria-label={entry.label}
+            >
               <Icon className="i" aria-hidden />
-              {entry.label}
+              <span className="nav-text">{entry.label}</span>
               {entry.meta ? <span className={entry.alert ? "meta alert" : "meta"}>{entry.meta}</span> : null}
             </Link>
           );
         })}
         <div className="side-foot">
-          <div className="avatar">{name.slice(0, 1)}</div>
+          <div className="avatar" title={sidebarCollapsed ? `${name} · ${role}` : undefined}>{name.slice(0, 1)}</div>
           <div className="grow">
             <b>{name}</b>
             <small>{role}</small>
